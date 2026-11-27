@@ -40,22 +40,28 @@ class HomeActivity : ComponentActivity() {
         val title = SpannableString("ARTAR.io").apply { setSpan(ForegroundColorSpan(Look.CYAN), 5, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         col.addView(Look.text(this, title, 52f).apply { gravity = Gravity.CENTER; letterSpacing = 0.04f; setPadding(0, dp(6f), 0, dp(22f)) })
 
-        col.addView(tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) {
-            startActivity(Intent(this, ArenaActivity::class.java))
-        })
-        col.addView(tile(Glyph.BRICKS, "BLOCK BREAKAR", Look.MAGENTA, say("1980s. Break the wall, keep the ball alive.", "Años 80. Rompe el muro, no dejes caer la pelota."), false) { soon() })
-        col.addView(tile(Glyph.STACK, "TETRAR", Look.CYAN, say("Falling shapes. Fill a row to clear it.", "Figuras que caen. Llena una fila para borrarla."), false) { soon() })
-        col.addView(tile(Glyph.PIN, "PINGBAR", Look.AMBER, say("Pinball standing on the bar table.", "Pinball de pie sobre la mesa del bar."), false) { soon() })
+        val tiles = listOf(
+            tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) { play("pongar") },
+            tile(Glyph.BRICKS, "BLOCK BREAKAR", Look.MAGENTA, say("1980s. Break the wall, keep the ball alive.", "Años 80. Rompe el muro, no dejes caer la pelota."), true) { play("breakar") },
+            tile(Glyph.STACK, "TETRAR", Look.CYAN, say("Falling shapes. Fill a row to clear it.", "Figuras que caen. Llena una fila para borrarla."), true) { play("tetrar") },
+            tile(Glyph.PIN, "PINGBAR", Look.AMBER, say("Pinball with two floors on the bar table.", "Pinball de dos pisos sobre la mesa del bar."), true) { play("pingbar") })
+        tiles.forEach { col.addView(it) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14f), 0, 0) }
         row.addView(Look.chip(this, "Lab") { startActivity(Intent(this, LabActivity::class.java)) })
         col.addView(row)
         col.addView(Look.text(this, say("Fun points only. Nothing to buy, nothing to win.", "Solo puntos por diversión. Nada que comprar, nada que ganar."), 12f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) })
         scroll.addView(col, FrameLayout.LayoutParams(-1, -2))
-        setContentView(scroll)
+        val root = FrameLayout(this); root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        // the screen blows in: the title, then each game in turn
+        val gust = Gust.on(root)
+        gust.reveal(col.getChildAt(1), intArrayOf(Look.INK, Look.CYAN), 80)
+        tiles.forEachIndexed { i, t -> gust.reveal(t, intArrayOf(intArrayOf(Look.INK, Look.MAGENTA, Look.CYAN, Look.AMBER)[i], Look.INK), 300L + i * 160L) }
+        gust.reveal(row, intArrayOf(Look.DIM, Look.INK), 1000)
     }
 
-    private fun soon() = Toast.makeText(this, say("Coming in a next build", "Llega en una próxima versión"), Toast.LENGTH_SHORT).show()
+    private fun play(id: String) = startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", id))
 
     private fun tile(g: Glyph, name: String, color: Int, about: String, live: Boolean, onTap: () -> Unit): View {
         val t = LinearLayout(this).apply {

@@ -6,8 +6,15 @@ import kotlin.math.abs
 object Checks {
     data class Result(val name: String, val ok: Boolean, val detail: String)
 
-    fun all(): List<Result> = listOf(::serve, ::walls, ::paddleHit, ::speedCap, ::missScores, ::matchEnds, ::fullMatch, ::staysInside).map { f ->
-        try { f() } catch (e: Throwable) { Result(f.name, false, "crashed: ${e.javaClass.simpleName} ${e.message}") }
+    fun all(): List<Result> = pongar() + breakar() + tetrar() + pingbar()
+    fun pongar() = safe("PONGAR", listOf(::serve, ::walls, ::paddleHit, ::speedCap, ::missScores, ::matchEnds, ::fullMatch, ::staysInside))
+    fun breakar() = safe("BLOCK BREAKAR", listOf(BreakarChecks::launch, BreakarChecks::breaks, BreakarChecks::lives, BreakarChecks::nextLevel, BreakarChecks::capsule))
+    fun tetrar() = safe("TETRAR", listOf(TetrarChecks::lookRules, TetrarChecks::dropLocks, TetrarChecks::rowClears, TetrarChecks::turns, TetrarChecks::stackedOut))
+    fun pingbar() = safe("PINGBAR", listOf(PingbarChecks::plunger, PingbarChecks::rampUp, PingbarChecks::rampDown, PingbarChecks::drain, PingbarChecks::staysInside))
+
+    private fun safe(game: String, fs: List<kotlin.reflect.KFunction0<Result>>) = fs.map { f ->
+        val r = try { f() } catch (e: Throwable) { Result(f.name, false, "crashed: ${e.javaClass.simpleName} ${e.message}") }
+        r.copy(name = "$game · " + r.name)
     }
 
     private fun run(g: Pongar, seconds: Float, machine: Boolean = true, you: ((Pongar) -> Unit)? = null) {

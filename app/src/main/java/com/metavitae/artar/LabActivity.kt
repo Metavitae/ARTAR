@@ -21,7 +21,7 @@ class LabActivity : ComponentActivity() {
         col.addView(Look.text(this, "Google AR: $ar → " + if (ar == ArCoreApk.Availability.SUPPORTED_INSTALLED) "the field is pinned to the real table" else "tap-to-place over the camera", 13f, Look.CYAN).apply { setPadding(0, dp(8f), 0, dp(18f)) })
 
         val res = Checks.all()
-        col.addView(Look.text(this, "PONGAR RULES · ${res.count { it.ok }}/${res.size} PASS", 13f, Look.DIM).apply { letterSpacing = 0.16f; setPadding(0, 0, 0, dp(8f)) })
+        col.addView(Look.text(this, "RULES, ALL FOUR GAMES · ${res.count { it.ok }}/${res.size} PASS", 13f, Look.DIM).apply { letterSpacing = 0.16f; setPadding(0, 0, 0, dp(8f)) })
         for (r in res) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8f)) }
             row.addView(Look.text(this, if (r.ok) "PASS" else "FAIL", 20f, if (r.ok) Look.CYAN else Look.MAGENTA, digits = true), LinearLayout.LayoutParams(dp(54f), -2))
@@ -30,9 +30,11 @@ class LabActivity : ComponentActivity() {
             row.addView(w, LinearLayout.LayoutParams(0, -2, 1f))
             col.addView(row)
         }
-        col.addView(Look.text(this, "DIARY · PONGAR (newest last)", 13f, Look.DIM).apply { letterSpacing = 0.16f; setPadding(0, dp(18f), 0, dp(8f)) })
-        val lines = Diary.tail(this, "pongar", 40)
-        col.addView(Look.text(this, if (lines.isEmpty()) "Nothing yet." else lines.joinToString("\n"), 11f, Look.INK).apply { typeface = android.graphics.Typeface.MONOSPACE })
+        for (id in TableGame.ALL) {
+            col.addView(Look.text(this, "DIARY · ${TableGame.name(id)} (newest last)", 13f, Look.DIM).apply { letterSpacing = 0.16f; setPadding(0, dp(18f), 0, dp(8f)) })
+            val lines = Diary.tail(this, id, 25)
+            col.addView(Look.text(this, if (lines.isEmpty()) "Nothing yet." else lines.joinToString("\n"), 11f, Look.INK).apply { typeface = android.graphics.Typeface.MONOSPACE })
+        }
         col.addView(Look.chip(this, "Back") { finish() }.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(20f) })
         setContentView(ScrollView(this).apply { setBackgroundColor(Look.VOID); addView(col) })
     }

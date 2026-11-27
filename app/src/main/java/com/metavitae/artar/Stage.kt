@@ -13,7 +13,6 @@ import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
-import com.metavitae.artar.engine.Pongar
 import java.util.Locale
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -30,7 +29,7 @@ import kotlin.math.sqrt
  * Two fingers change the size before and after placing (Six Suns GP's way). Runs on the GL thread; the screen talks to
  * it only through the @Volatile fields below.
  */
-class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSurfaceView.Renderer {
+class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, private val gameId: String, @Volatile var best: Int) : GLSurfaceView.Renderer, Screen {
     companion object {
         /** Field length in metres (the long side, from you to the machine). */
         const val MIN_M = 0.3f
@@ -38,9 +37,6 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
         fun round(m: Float): Float = if (m < 3f) (m * 20).roundToInt() / 20f else if (m < 10f) (m * 2).roundToInt() / 2f else m.roundToInt().toFloat()
         fun label(m: Float): String = if (m < 1f) "${(m * 100).roundToInt()} cm" else if (m < 10f) String.format(Locale.US, "%.1f m", m) else String.format(Locale.US, "%.0f m", m)
         const val H_NONE = 0; const val H_SEARCH = 1; const val H_AIM = 2; const val H_TAP = 3; const val H_LOST = 4
-        private const val HALO_WHITE = 0xB8D4FF
-        private const val EDGE = 0x2A4470
-        private const val TRAIL = 12
     }
 
     @Volatile var sizeM = size.coerceIn(MIN_M, MAX_M)
@@ -49,10 +45,14 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
     @Volatile private var tapAt: FloatArray? = null
     @Volatile private var moveAsked = false
     @Volatile private var newAsked = false
-    @Volatile private var fx = 0f; @Volatile private var fy = 0f; @Volatile private var fingerDown = false
+    /** finger events for the game: kind, pointer id, x, y (queued from the screen, played on the GL thread) */
+    private val touches = java.util.concurrent.ConcurrentLinkedQueue<FloatArray>()
+    /** two fingers may resize now */
+    @Volatile var pinchOk = true; private set
 
     fun tap(x: Float, y: Float) { tapAt = floatArrayOf(x, y) }
-    fun finger(down: Boolean, x: Float = 0f, y: Float = 0f) { fx = x; fy = y; fingerDown = down }
+    fun touch(kind: Int, pid: Int, x: Float, y: Float) { touches.add(floatArrayOf(kind.toFloat(), pid.toFloat(), x, y)) }
+    fun cancelTouches() { touches.add(floatArrayOf(-1f, 0f, 0f, 0f)) }
     fun moveTable() { moveAsked = true }
     fun newMatch() { newAsked = true }
 
@@ -90,7 +90,15 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
     fun closeAr() { runCatching { session?.close() }; session = null }
 
     // ---------------------------------------------------------------- picture
-    private var w = 1; private var h = 1
+    override var w = 1; private set
+    override var h = 1; private set
+    override val density = a.resources.displayMetrics.density
+    override fun project(x: Float, h: Float, y: Float): FloatArray? {
+        v4[0] = x; v4[1] = h; v4[2] = y; v4[3] = 1f
+        Matrix.multiplyMV(r4, 0, mvp, 0, v4, 0)
+        if (r4[3] <= 0.01f) return null
+        return floatArrayOf((r4[0] / r4[3] + 1f) / 2f * w, (1f - r4[1] / r4[3]) / 2f * this.h)
+    }
     private val viewM = FloatArray(16); private val proj = FloatArray(16); private val vp = FloatArray(16)
     private val tableM = FloatArray(16); private val model = FloatArray(16); private val mvp = FloatArray(16)
     private val inv = FloatArray(16); private val v4 = FloatArray(4); private val r4 = FloatArray(4)
@@ -98,11 +106,11 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
     private var px = 0f; private var pz = 0f
 
     // ---------------------------------------------------------------- play
-    private var game = Pongar()
+    private var game: TableGame = newGame()
+    private fun newGame() = TableGame.make(gameId, best).also { it.screen = this; it.board.motion = android.animation.ValueAnimator.areAnimatorsEnabled() }
     private var lastMs = 0L; private var playS = 0f
-    private val ballT = FloatArray(TRAIL * 2); private var ballN = 0; private var ballHead = 0; private var lastTrail = 0L
-    private val youT = FloatArray(6); private val cpuT = FloatArray(6); private var padN = 0
-    private var sentYou = -1; private var sentCpu = -1; private var sentOver = false; private var sentHint = -1
+    private var sentOver = false; private var sentHint = -1; private var sentPrompt: String? = "-"
+    private val held = HashSet<Int>()
 
     override fun onSurfaceCreated(g: GL10?, c: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, if (arOn) 1f else 0f)
@@ -124,31 +132,44 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
         val now = SystemClock.uptimeMillis()
         val dt = if (lastMs == 0L) 0f else ((now - lastMs) / 1000f).coerceIn(0f, 0.05f)
         lastMs = now
+        GLES20.glDepthMask(true)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-        if (newAsked) { newAsked = false; game = Pongar(); ballN = 0; padN = 0; playS = 0f; sentYou = -1; sentCpu = -1; sentOver = false }
+        if (newAsked) { newAsked = false; game = newGame(); playS = 0f; sentOver = false; held.clear() }
         if (moveAsked) {
             moveAsked = false
             anchor?.detach(); anchor = null; lastCenter = null; haveLast = false; lostSince = 0L; lostLong = false
             placing = true; a.onPlacing()
         }
         val show = try { if (arOn) arFrame(now) else liteFrame() } catch (e: Exception) { false }
+        pinchOk = placing || game.pinchOk || game.over
         report()
-        if (!show) return
+        if (!show) { touches.clear(); return }
 
-        // field units (360 x 640, you at y = 640) onto the table: x = right, z = toward you, ${sizeM} m long
-        val s = sizeM / Pongar.FH
+        // field units (360 x 640, you at y = 640, h up) onto the table, ${sizeM} m along the 640 side
+        val s = sizeM / 640f
         System.arraycopy(tableM, 0, model, 0, 16)
         Matrix.scaleM(model, 0, s, s, s)
-        Matrix.translateM(model, 0, -Pongar.FW / 2, 0f, -Pongar.FH / 2)
+        Matrix.translateM(model, 0, -180f, 0f, -320f)
+        if (game.tilt != 0f) { Matrix.translateM(model, 0, 0f, 0f, 640f); Matrix.rotateM(model, 0, game.tilt, 1f, 0f, 0f); Matrix.translateM(model, 0, 0f, 0f, -640f) }
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
+        System.arraycopy(mvp, 0, Gfx.base, 0, 16)
 
-        if (!placing && !paused && !lostLong && !game.over) {
-            if (fingerDown) onPlane(mvp, fx, fy)?.let { game.setYou(it[0]) }
-            game.step(dt); playS += dt
-            sounds()
-            if (now - lastTrail >= 15) { lastTrail = now; trail() }
+        val live = !placing && !paused && !lostLong && !game.over
+        while (true) {
+            val t = touches.poll() ?: break
+            val kind = t[0].toInt(); val pid = t[1].toInt()
+            if (kind < 0) { for (p in held) game.touch(TableGame.UP, p, null, 0f, 0f, now); held.clear(); continue }
+            if (!live && kind == TableGame.DOWN) continue
+            if (kind == TableGame.DOWN) held.add(pid)
+            if (kind != TableGame.DOWN && pid !in held) continue
+            if (kind == TableGame.UP) held.remove(pid)
+            game.touch(kind, pid, onPlane(mvp, t[2], t[3]), t[2], t[3], now)
         }
-        draw(now)
+        if (live) {
+            game.step(dt, now); playS += dt
+            for (n in game.sounds()) Sfx.play(n)
+        }
+        if (placing) drawPreview(now) else { game.draw(now); Gfx.modeFlat() }
     }
 
     // ---------------------------------------------------------------- Google AR frame
@@ -306,70 +327,21 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float) : GLSu
     }
 
     // ---------------------------------------------------------------- drawing
-    private fun trail() {
-        if (game.wait <= 0f) {
-            ballT[ballHead * 2] = game.bx; ballT[ballHead * 2 + 1] = game.by
-            ballHead = (ballHead + 1) % TRAIL; ballN = (ballN + 1).coerceAtMost(TRAIL)
-        } else ballN = 0
-        for (i in 2 downTo 1) { youT[i * 2] = youT[(i - 1) * 2]; cpuT[i * 2] = cpuT[(i - 1) * 2] }
-        youT[0] = game.youX; cpuT[0] = game.cpuX; padN = (padN + 1).coerceAtMost(3)
-    }
-
-    private fun draw(now: Long) {
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST); GLES20.glDepthMask(false); GLES20.glEnable(GLES20.GL_BLEND)
-        val m = mvp
-        val cx = Pongar.FW / 2; val cy = Pongar.FH / 2
-        if (placing) {
-            // the preview: a dim plate with a slowly breathing outline (calm), no pieces yet
-            val k = 0.55f + 0.3f * sin(now / 300f)
-            Gfx.flat(m, cx, cy, cx + 10f, cy + 10f, Look.VOID and 0xFFFFFF, 0.45f)
-            edges(m, 0xF4F7FF, k)
-            for (x in 4 until 360 step 20) Gfx.flat(m, x + 5f, cy, 5f, 2f, 0xF4F7FF, k * 0.6f)
-            return
-        }
-        // the dark plate on the table, calm field edges
-        Gfx.flat(m, cx, cy, cx + 12f, cy + 12f, Look.VOID and 0xFFFFFF, 0.82f)
-        edges(m, EDGE, 1f)
-        // the net and the pieces glow
-        for (x in 4 until 360 step 20) Gfx.glow(m, x + 5f, cy, 5f, 2f, 7f, HALO_WHITE, 0.5f)
-        for (i in 1 until padN) {
-            val a = 0.22f / i
-            Gfx.glow(m, youT[i * 2], Pongar.YOU_Y, Pongar.PADDLE_W / 2, 5f, 10f, HALO_WHITE, a)
-            Gfx.glow(m, cpuT[i * 2], Pongar.CPU_Y, Pongar.PADDLE_W / 2, 5f, 10f, HALO_WHITE, a)
-        }
-        Gfx.glow(m, game.youX, Pongar.YOU_Y, Pongar.PADDLE_W / 2, 5f, 15f, HALO_WHITE, 1f)
-        Gfx.glow(m, game.cpuX, Pongar.CPU_Y, Pongar.PADDLE_W / 2, 5f, 15f, HALO_WHITE, 1f)
-        // afterglow: older ball positions fade out
-        for (i in 1 until ballN) {
-            val idx = ((ballHead - 1 - i) % TRAIL + TRAIL) % TRAIL
-            val f = 1f - i / TRAIL.toFloat()
-            Gfx.glow(m, ballT[idx * 2], ballT[idx * 2 + 1], 5f * (0.5f + 0.5f * f), 5f * (0.5f + 0.5f * f), 9f, HALO_WHITE, 0.42f * f * f)
-        }
-        val blinkOff = game.wait > 0f && ((game.wait * 6f).toInt() % 2 == 0)
-        if (!blinkOff && !game.over) Gfx.glow(m, game.bx, game.by, 5f, 5f, 17f, HALO_WHITE, 1f)
-    }
-
-    private fun edges(m: FloatArray, rgb: Int, a: Float) {
-        val W = Pongar.FW; val H = Pongar.FH
-        Gfx.flat(m, W / 2, -1f, W / 2 + 1f, 1f, rgb, a)
-        Gfx.flat(m, W / 2, H + 1f, W / 2 + 1f, 1f, rgb, a)
-        Gfx.flat(m, -1f, H / 2, 1f, H / 2 + 1f, rgb, a)
-        Gfx.flat(m, W + 1f, H / 2, 1f, H / 2 + 1f, rgb, a)
-    }
-
-    private fun sounds() {
-        for (e in game.events) Sfx.play(when (e) {
-            Pongar.WALL -> "wall"; Pongar.HIT_YOU -> "you"; Pongar.HIT_CPU -> "cpu"; Pongar.POINT_YOU -> "point"
-            Pongar.POINT_CPU -> "miss"; Pongar.WON -> "win"; else -> "lose"
-        })
-        game.events.clear()
+    /** While placing: the game's footprint as a dim plate with a slowly breathing outline (calm), no pieces yet. */
+    private fun drawPreview(now: Long) {
+        val p = game.plate; val k = 0.55f + 0.3f * sin(now / 300f)
+        Gfx.modeFlat()
+        Gfx.plate(p[0], p[1], p[2], p[3], 0x04050D, 0.45f)
+        Gfx.plate(p[0], p[1] - p[3], p[2], 1.2f, 0xF4F7FF, k); Gfx.plate(p[0], p[1] + p[3], p[2], 1.2f, 0xF4F7FF, k)
+        Gfx.plate(p[0] - p[2], p[1], 1.2f, p[3], 0xF4F7FF, k); Gfx.plate(p[0] + p[2], p[1], 1.2f, p[3], 0xF4F7FF, k)
     }
 
     private fun hint(code: Int) { if (code != sentHint) { sentHint = code; a.onHint(code) } }
 
     private fun report() {
         val g = game
-        if (g.you != sentYou || g.cpu != sentCpu) { sentYou = g.you; sentCpu = g.cpu; a.onScore(g.you, g.cpu) }
-        if (g.over && !sentOver) { sentOver = true; a.onOver(g.youWon, g.you, g.cpu, g.longest, playS) }
+        val pr = if (placing || lostLong) null else g.prompt()
+        if (pr != sentPrompt) { sentPrompt = pr; a.onPrompt(pr) }
+        if (g.over && !sentOver) { sentOver = true; a.onOver(g.overTitle(), g.overSub(), g.diaryLine(), g.score, playS) }
     }
 }

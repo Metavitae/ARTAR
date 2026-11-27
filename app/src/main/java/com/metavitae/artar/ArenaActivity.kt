@@ -38,7 +38,10 @@ class ArenaActivity : ComponentActivity() {
     private var preview: PreviewView? = null
     private var gl: GLSurfaceView? = null
     private var stage: Stage? = null
-    private lateinit var scoreYou: TextView; private lateinit var scoreCpu: TextView
+    private val gameId by lazy { intent.getStringExtra("game")?.takeIf { it in TableGame.ALL } ?: "pongar" }
+    /** the same game, for its words only (help card) */
+    private val words by lazy { TableGame.make(gameId, 0) }
+    private lateinit var gust: Gust
     private lateinit var hint: TextView
     private lateinit var sizeLbl: TextView
     private lateinit var bottom: LinearLayout
@@ -56,7 +59,7 @@ class ArenaActivity : ComponentActivity() {
     }
 
     private fun dp(v: Float) = Look.dp(this, v)
-    fun diary(line: String) = Diary.write(this, "pongar", line)
+    fun diary(line: String) = Diary.write(this, gameId, line)
     private fun hasCam() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(b: Bundle?) {
@@ -74,7 +77,7 @@ class ArenaActivity : ComponentActivity() {
         val st = runCatching { ArCoreApk.getInstance().checkAvailability(this) }.getOrDefault(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE)
         if (st.isTransient && tries < 15) { ui.postDelayed({ decide(tries + 1) }, 200); return }
         arOn = st == ArCoreApk.Availability.SUPPORTED_INSTALLED && !intent.getBooleanExtra("noAr", false)
-        diary("PONGAR ${BuildConfig.VERSION_NAME} on ${Build.MODEL}: " + if (arOn) "Google AR" else "tap-to-place (Google AR: $st)")
+        diary("${TableGame.name(gameId)} ${BuildConfig.VERSION_NAME} on ${Build.MODEL}: " + if (arOn) "Google AR" else "tap-to-place (Google AR: $st)")
         build()
     }
 
@@ -84,7 +87,7 @@ class ArenaActivity : ComponentActivity() {
             preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
             root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         }
-        val st = Stage(this, arOn, prefs.getFloat("pongar.size", 0.6f)); stage = st
+        val st = Stage(this, arOn, prefs.getFloat("size.$gameId", TableGame.defaultSize(gameId)), gameId, prefs.getInt("best.$gameId", 0)); stage = st
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2); setEGLConfigChooser(8, 8, 8, 8, 16, 0)
             if (!arOn) { holder.setFormat(PixelFormat.TRANSLUCENT); setZOrderMediaOverlay(true) }
@@ -148,20 +151,7 @@ class ArenaActivity : ComponentActivity() {
         root.addView(Look.chip(this, "←") { finish() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.START).apply { setMargins(m, m + dp(10f), m, m) })
         root.addView(Look.chip(this, "?") { help() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.END).apply { setMargins(m, m + dp(10f), m, m) })
 
-        // the score: big calm digits, the machine's on top (it plays the far end)
-        val sc = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun col(label: String): TextView {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            val n = Look.text(this, "0", 40f, Look.INK, digits = true).apply { gravity = Gravity.CENTER; includeFontPadding = false }
-            box.addView(n); box.addView(Look.text(this, label, 10f, Look.DIM).apply { letterSpacing = 0.2f })
-            sc.addView(box, LinearLayout.LayoutParams(dp(78f), -2)); return n
-        }
-        scoreYou = col(say("YOU", "TÚ"))
-        sc.addView(Look.text(this, ":", 34f, Look.DIM, digits = true))
-        scoreCpu = col(say("MACHINE", "MÁQUINA"))
-        sc.background = Look.box(this, 0x99040510.toInt(), Look.LINE, 2f); sc.setPadding(dp(6f), dp(4f), dp(6f), dp(6f))
-        root.addView(sc, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = m + dp(6f) })
-
+        // the score is not here: each game shows it on its own screen of pixel cubes, on the table
         hint = Look.text(this, "", 14f).apply {
             gravity = Gravity.CENTER; background = Look.box(this@ArenaActivity, Look.PANEL, Look.LINE, 3f)
             setPadding(dp(16f), dp(10f), dp(16f), dp(10f)); visibility = View.GONE
@@ -188,7 +178,11 @@ class ArenaActivity : ComponentActivity() {
         row.addView(Look.chip(this, say("Menu", "Menú")) { finish() })
         overBox.addView(row)
         root.addView(overBox, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        gust = Gust.on(root)
+        gust.reveal(bottom, delayMs = 250)
     }
+
+    private fun blowIn(v: View, delay: Long = 0) { gust.bringToFront(); gust.reveal(v, delayMs = delay) }
 
     private fun showSize(flash: Boolean) {
         val m = stage?.sizeM ?: return
@@ -205,9 +199,11 @@ class ArenaActivity : ComponentActivity() {
             Stage.H_AIM -> say("Tap the table to lay the field there.\nTwo fingers change its size.", "Toca la mesa para poner el campo ahí.\nDos dedos cambian su tamaño.")
             Stage.H_TAP -> say("Tap where the field goes.\nTwo fingers change its size.", "Toca donde va el campo.\nDos dedos cambian su tamaño.")
             Stage.H_LOST -> say("Lost the table. Point at it again,\nor tap to put the field here.", "Perdí la mesa. Apunta otra vez,\no toca para poner el campo aquí.")
-            else -> null
+            else -> prompt
         }
+        val was = hint.visibility == View.VISIBLE
         hint.text = s ?: ""; hint.visibility = if (s == null) View.GONE else View.VISIBLE
+        if (!was && s != null && ::gust.isInitialized) blowIn(hint)
     }
 
     // ---------------------------------------------------------------- from the table (GL thread)
@@ -215,19 +211,21 @@ class ArenaActivity : ComponentActivity() {
     fun onPlacing() = runOnUiThread { bottom.visibility = View.VISIBLE }
     fun onPlaced() = runOnUiThread {
         Sfx.play("place")
-        message(say("Drag a finger left and right\nto move your paddle (the near one)", "Arrastra un dedo a los lados\npara mover tu paleta (la cercana)"), 4000)
+        words.helpSteps.firstOrNull()?.let { message(it, 4000) }
     }
     fun onMissed() = runOnUiThread {
         Toast.makeText(this, say("Can't see the table yet. Move the phone slowly over it, then tap.", "Aún no veo la mesa. Mueve el teléfono despacio sobre ella y toca."), Toast.LENGTH_SHORT).show()
     }
-    fun onScore(you: Int, cpu: Int) = runOnUiThread { scoreYou.text = "$you"; scoreCpu.text = "$cpu" }
-    fun onOver(won: Boolean, you: Int, cpu: Int, longest: Int, seconds: Float) = runOnUiThread {
+    /** the game's own hint (e.g. "Tap to launch"), shown on the calm hint line when nothing else is */
+    private var prompt: String? = null
+    fun onPrompt(p: String?) = runOnUiThread { prompt = p; showHint() }
+    fun onOver(title: String, sub: String, line: String, score: Int, seconds: Float) = runOnUiThread {
         val t = seconds.toInt()
-        diary("match: you $you, machine $cpu (" + (if (won) "you win" else "machine wins") + "), longest rally $longest, ${t / 60} min ${t % 60} s of play, field ${Stage.label(Stage.round(stage?.sizeM ?: 0f))}, " + if (arOn) "Google AR" else "tap-to-place")
-        overTitle.text = if (won) say("YOU WIN", "GANASTE") else say("MACHINE WINS", "GANA LA MÁQUINA")
-        overTitle.setTextColor(if (won) Look.INK else Look.DIM)
-        overSub.text = "$you – $cpu · " + say("longest rally ", "peloteo más largo ") + longest
+        diary(line + ", ${t / 60} min ${t % 60} s of play, field ${Stage.label(Stage.round(stage?.sizeM ?: 0f))}, " + if (arOn) "Google AR" else "tap-to-place")
+        if (score > prefs.getInt("best.$gameId", 0)) { prefs.edit().putInt("best.$gameId", score).apply(); stage?.best = score }
+        overTitle.text = title; overSub.text = sub
         overBox.visibility = View.VISIBLE
+        blowIn(overBox, 700)
     }
 
     // ---------------------------------------------------------------- touch
@@ -237,45 +235,46 @@ class ArenaActivity : ComponentActivity() {
     /** Two fingers anywhere change the field's size, before and after placing; they never move the paddle (Six Suns GP's way). */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val st = stage
-        if (st == null || card != null || overBox.visibility == View.VISIBLE || ev.pointerCount < 2) return super.dispatchTouchEvent(ev)
+        if (st == null || card != null || overBox.visibility == View.VISIBLE || ev.pointerCount < 2 || (!st.pinchOk && pinch == 0f)) return super.dispatchTouchEvent(ev)
         val d = hypot(ev.getX(1) - ev.getX(0), ev.getY(1) - ev.getY(0))
         when (ev.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> { pinch = d; pinched = true; st.finger(false) }
+            MotionEvent.ACTION_POINTER_DOWN -> { pinch = d; pinched = true; st.cancelTouches() }
             MotionEvent.ACTION_MOVE -> if (pinch > 30f && d > 30f) {
                 st.sizeM = (st.sizeM * d / pinch).coerceIn(Stage.MIN_M, Stage.MAX_M); pinch = d; showSize(true)
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 pinch = 0f; val r = Stage.round(st.sizeM); st.sizeM = r
-                prefs.edit().putFloat("pongar.size", r).apply(); showSize(false); diary("field size ${Stage.label(r)}")
+                prefs.edit().putFloat("size.$gameId", r).apply(); showSize(false); diary("field size ${Stage.label(r)}")
             }
         }
         return true
     }
 
+    /** Every finger goes to the game (pinball needs both thumbs); a short still tap also places the field. */
     private fun touch(e: MotionEvent) {
         val st = stage ?: return
+        val i = e.actionIndex
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { pinched = false; downX = e.x; downY = e.y; downT = e.eventTime; st.finger(true, e.x, e.y) }
-            MotionEvent.ACTION_MOVE -> if (!pinched) st.finger(true, e.x, e.y)
+            MotionEvent.ACTION_DOWN -> { pinched = false; downX = e.x; downY = e.y; downT = e.eventTime; st.touch(TableGame.DOWN, e.getPointerId(0), e.x, e.y) }
+            MotionEvent.ACTION_POINTER_DOWN -> st.touch(TableGame.DOWN, e.getPointerId(i), e.getX(i), e.getY(i))
+            MotionEvent.ACTION_MOVE -> if (!pinched) for (k in 0 until e.pointerCount) st.touch(TableGame.MOVE, e.getPointerId(k), e.getX(k), e.getY(k))
+            MotionEvent.ACTION_POINTER_UP -> st.touch(TableGame.UP, e.getPointerId(i), e.getX(i), e.getY(i))
             MotionEvent.ACTION_UP -> {
-                st.finger(false)
+                st.touch(TableGame.UP, e.getPointerId(0), e.x, e.y)
                 if (!pinched && hypot(e.x - downX, e.y - downY) < dp(18f) && e.eventTime - downT < 600) st.tap(e.x, e.y)
             }
-            MotionEvent.ACTION_CANCEL -> st.finger(false)
+            MotionEvent.ACTION_CANCEL -> st.cancelTouches()
         }
     }
 
     // ---------------------------------------------------------------- cards (first run, help)
-    private fun firstHelp() { if (!prefs.getBoolean("pongar.helpSeen", false)) { prefs.edit().putBoolean("pongar.helpSeen", true).apply(); help() } }
+    private fun firstHelp() { if (!prefs.getBoolean("help.$gameId", false)) { prefs.edit().putBoolean("help.$gameId", true).apply(); help() } }
 
     private fun help() {
         val place = if (arOn) say("Point the phone at a table, move it slowly, then tap the table: the field lies there.", "Apunta el teléfono a una mesa, muévelo despacio y toca la mesa: el campo queda ahí.")
                     else say("Point the phone at a table and tap where the field goes.", "Apunta el teléfono a una mesa y toca donde va el campo.")
-        showCard("PONGAR", say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11"), listOf(
-            place,
-            say("Two fingers make the field bigger or smaller, any time.", "Dos dedos hacen el campo más grande o más chico, cuando quieras."),
-            say("Drag one finger left and right: your paddle is the near one.", "Arrastra un dedo a los lados: tu paleta es la cercana."),
-            say("\"Move table\" lays the field somewhere else.", "\"Mover mesa\" pone el campo en otro lugar.")),
+        showCard(TableGame.name(gameId), words.helpSub, listOf(place, say("Two fingers make the field bigger or smaller.", "Dos dedos hacen el campo más grande o más chico.")) + words.helpSteps +
+            say("\"Move table\" lays the field somewhere else.", "\"Mover mesa\" pone el campo en otro lugar."),
             say("Got it", "Entendido")) { removeCard() }
     }
 
@@ -306,6 +305,7 @@ class ArenaActivity : ComponentActivity() {
         dim.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = dp(24f); rightMargin = dp(24f) })
         root.addView(dim, FrameLayout.LayoutParams(-1, -1))
         card = dim; stage?.paused = true
+        if (::gust.isInitialized) blowIn(p)
     }
 
     private fun removeCard() { card?.let { root.removeView(it) }; card = null; stage?.paused = false }
