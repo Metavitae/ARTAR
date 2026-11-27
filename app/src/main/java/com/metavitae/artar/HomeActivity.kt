@@ -49,6 +49,14 @@ class HomeActivity : ComponentActivity() {
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14f), 0, 0) }
         row.addView(Look.chip(this, "Lab") { startActivity(Intent(this, LabActivity::class.java)) })
+        row.addView(View(this), LinearLayout.LayoutParams(dp(10f), 1))
+        lateinit var mus: TextView
+        fun musWord() = if (Music.isOn(this)) say("Music on", "Música sí") else say("Music off", "Música no")
+        mus = Look.chip(this, musWord()) {
+            Music.setOn(this, !Music.isOn(this)); mus.text = musWord().uppercase(java.util.Locale.ROOT)
+            if (Music.isOn(this)) Music.play(this, R.raw.music_home, true, 0.55f)
+        }
+        row.addView(mus)
         col.addView(row)
         col.addView(Look.text(this, say("Fun points only. Nothing to buy, nothing to win.", "Solo puntos por diversión. Nada que comprar, nada que ganar."), 12f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) })
         scroll.addView(col, FrameLayout.LayoutParams(-1, -2))
@@ -60,6 +68,9 @@ class HomeActivity : ComponentActivity() {
         tiles.forEachIndexed { i, t -> gust.reveal(t, intArrayOf(intArrayOf(Look.INK, Look.MAGENTA, Look.CYAN, Look.AMBER)[i], Look.INK), 300L + i * 160L) }
         gust.reveal(row, intArrayOf(Look.DIM, Look.INK), 1000)
     }
+
+    override fun onResume() { super.onResume(); Music.play(this, R.raw.music_home, true, 0.55f) }
+    override fun onPause() { super.onPause(); Music.stop() }
 
     private fun play(id: String) = startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", id))
 

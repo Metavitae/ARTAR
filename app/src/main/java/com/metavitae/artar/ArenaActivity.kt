@@ -98,6 +98,7 @@ class ArenaActivity : ComponentActivity() {
         root.addView(gl, FrameLayout.LayoutParams(-1, -1))
         hud()
         built = true
+        Music.play(this, Music.forGame(gameId), true, 0.3f)
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) gl?.onResume()
         when {
             noCam -> { Toast.makeText(this, say("No camera: the field shows on its own", "Sin cámara: el campo se muestra solo"), Toast.LENGTH_LONG).show(); firstHelp() }
@@ -132,10 +133,11 @@ class ArenaActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume(); hideBars()
         if (!built) return
+        if (overBox.visibility != View.VISIBLE) Music.play(this, Music.forGame(gameId), true, 0.3f)
         gl?.onResume()
         if (arOn && hasCam() && stage?.resumeAr() == false) arFailed()
     }
-    override fun onPause() { super.onPause(); if (built) { gl?.onPause(); stage?.pauseAr() } }
+    override fun onPause() { super.onPause(); Music.stop(); if (built) { gl?.onPause(); stage?.pauseAr() } }
     override fun onDestroy() { super.onDestroy(); stage?.closeAr() }
 
     @Suppress("DEPRECATION")
@@ -173,7 +175,7 @@ class ArenaActivity : ComponentActivity() {
         overSub = Look.text(this, "", 14f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(4f), 0, dp(16f)) }
         overBox.addView(overTitle); overBox.addView(overSub)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        row.addView(Look.chip(this, say("Play again", "Otra vez"), strong = true) { overBox.visibility = View.GONE; stage?.newMatch() })
+        row.addView(Look.chip(this, say("Play again", "Otra vez"), strong = true) { overBox.visibility = View.GONE; stage?.newMatch(); Music.play(this, Music.forGame(gameId), true, 0.3f) })
         row.addView(View(this), LinearLayout.LayoutParams(dp(10f), 1))
         row.addView(Look.chip(this, say("Menu", "Menú")) { finish() })
         overBox.addView(row)
@@ -219,8 +221,12 @@ class ArenaActivity : ComponentActivity() {
     /** the game's own hint (e.g. "Tap to launch"), shown on the calm hint line when nothing else is */
     private var prompt: String? = null
     fun onPrompt(p: String?) = runOnUiThread { prompt = p; showHint() }
-    fun onOver(title: String, sub: String, line: String, score: Int, seconds: Float) = runOnUiThread {
+    fun onOver(title: String, sub: String, line: String, score: Int, seconds: Float, won: Boolean) = runOnUiThread {
         val t = seconds.toInt()
+        // the score screen: real instruments (a rising phrase for a win or a new best, a gentle one otherwise)
+        val glad = won || (score > 0 && score > prefs.getInt("best.$gameId", 0))
+        ui.postDelayed({ Music.play(this, if (glad) R.raw.music_win else R.raw.music_end, false, 0.7f) }, 450)
+        Music.stop()
         diary(line + ", ${t / 60} min ${t % 60} s of play, field ${Stage.label(Stage.round(stage?.sizeM ?: 0f))}, " + if (arOn) "Google AR" else "tap-to-place")
         if (score > prefs.getInt("best.$gameId", 0)) { prefs.edit().putInt("best.$gameId", score).apply(); stage?.best = score }
         overTitle.text = title; overSub.text = sub

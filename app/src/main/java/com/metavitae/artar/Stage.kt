@@ -80,6 +80,13 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
                     c.lightEstimationMode = Config.LightEstimationMode.DISABLED
                     c.instantPlacementMode = Config.InstantPlacementMode.DISABLED
                     s.configure(c)
+                    // smoother picture: ask the camera for 60 frames a second when the phone offers it (8T)
+                    runCatching {
+                        val fl = com.google.ar.core.CameraConfigFilter(s).setTargetFps(java.util.EnumSet.of(com.google.ar.core.CameraConfig.TargetFps.TARGET_FPS_60))
+                        val cc = s.getSupportedCameraConfigs(fl).firstOrNull()
+                        if (cc != null) { s.cameraConfig = cc; s.configure(c) }
+                        a.diary("camera " + (if (cc != null) "60" else "30") + " frames a second")
+                    }
                 }
             } catch (e: Exception) { failed = e.javaClass.simpleName; return false }
             geoSet = false
@@ -109,6 +116,9 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
     private var game: TableGame = newGame()
     private fun newGame() = TableGame.make(gameId, best).also { it.screen = this; it.board.motion = android.animation.ValueAnimator.areAnimatorsEnabled() }
     private var lastMs = 0L; private var playS = 0f
+    /** play runs in steady 1/120 s steps whatever the picture's frame rate (0.3.0: steadier ball and paddles) */
+    private var acc = 0f
+    private val STEP = 1f / 120f
     private var sentOver = false; private var sentHint = -1; private var sentPrompt: String? = "-"
     private val held = HashSet<Int>()
 
@@ -137,7 +147,7 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         if (newAsked) { newAsked = false; game = newGame(); playS = 0f; sentOver = false; held.clear() }
         if (moveAsked) {
             moveAsked = false
-            anchor?.detach(); anchor = null; lastCenter = null; haveLast = false; lostSince = 0L; lostLong = false
+            anchor?.detach(); anchor = null; lastCenter = null; haveLast = false; lostSince = 0L; lostLong = false; smoothOk = false
             placing = true; a.onPlacing()
         }
         val show = try { if (arOn) arFrame(now) else liteFrame() } catch (e: Exception) { false }
@@ -166,10 +176,13 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
             game.touch(kind, pid, onPlane(mvp, t[2], t[3]), t[2], t[3], now)
         }
         if (live) {
-            game.step(dt, now); playS += dt
+            acc += dt; var n = 0
+            while (acc >= STEP && n < 8) { game.step(STEP, now); acc -= STEP; n++ }
+            if (n == 8) acc = 0f
+            playS += dt
             for (n in game.sounds()) Sfx.play(n)
         }
-        if (placing) drawPreview(now) else { game.draw(now); Gfx.modeFlat() }
+        if (placing) drawPreview(now) else { game.draw(now); game.drawFx(now); Gfx.modeFlat() }
     }
 
     // ---------------------------------------------------------------- Google AR frame
@@ -233,7 +246,7 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
             lostSince = 0L; lostLong = false; lostWhy = ""
         }
         val p = an.pose
-        setTable(p.tx(), p.ty(), p.tz())
+        steady(p.tx(), p.ty(), p.tz())
         lastCenter = toScreen(p.tx(), p.ty(), p.tz())
         haveLast = true
         hint(H_NONE)
@@ -252,8 +265,19 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         val p = made.pose; val c = cam.pose
         face(c.tx() - p.tx(), c.tz() - p.tz())
         setTable(p.tx(), p.ty(), p.tz())
-        lastCenter = null; haveLast = false
+        lastCenter = null; haveLast = false; smoothOk = false
         return true
+    }
+
+    /** 0.3.0: Google AR nudges its anchor by a few millimetres every frame; glide toward it instead of shaking.
+     *  A real jump (more than 4 cm, or 8 % of the field) is taken at once. */
+    private var smX = 0f; private var smY = 0f; private var smZ = 0f; private var smoothOk = false
+    private fun steady(x: Float, y: Float, z: Float) {
+        val dx = x - smX; val dy = y - smY; val dz = z - smZ
+        val far = sqrt(dx * dx + dy * dy + dz * dz) > maxOf(0.04f, sizeM * 0.08f)
+        if (!smoothOk || far) { smX = x; smY = y; smZ = z; smoothOk = true }
+        else { val k = 0.18f; smX += dx * k; smY += dy * k; smZ += dz * k }
+        setTable(smX, smY, smZ)
     }
 
     private fun face(dx: Float, dz: Float) {
@@ -342,6 +366,6 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         val g = game
         val pr = if (placing || lostLong) null else g.prompt()
         if (pr != sentPrompt) { sentPrompt = pr; a.onPrompt(pr) }
-        if (g.over && !sentOver) { sentOver = true; a.onOver(g.overTitle(), g.overSub(), g.diaryLine(), g.score, playS) }
+        if (g.over && !sentOver) { sentOver = true; a.onOver(g.overTitle(), g.overSub(), g.diaryLine(), g.score, playS, g.won) }
     }
 }

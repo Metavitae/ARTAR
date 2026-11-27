@@ -85,6 +85,32 @@ abstract class TableGame(val id: String) {
         Gfx.box(cx + hx, ch, y - 3f, 2.5f, hh + 3f, 2.5f, frame, 0.5f)
     }
     protected fun pad(n: Int, d: Int) = n.toString().padStart(d, '0')
+
+    // ------------------------------------------------ sparks (0.3.0 "more brilliance"): a flash and flying light cubes where something is hit
+    private class Burst(val x: Float, val y: Float, val h: Float, val rgb: Int, val t0: Long, val big: Boolean)
+    private val bursts = ArrayList<Burst>()
+    protected var lastNow = 0L
+    protected fun burst(x: Float, y: Float, rgb: Int, big: Boolean = false, h: Float = 6f) {
+        if (bursts.size > 24) bursts.removeAt(0)
+        bursts.add(Burst(x, y, h, rgb, lastNow, big))
+    }
+    fun drawFx(now: Long) {
+        if (bursts.isEmpty()) return
+        Gfx.modeLight()
+        val it = bursts.iterator()
+        while (it.hasNext()) {
+            val b = it.next(); val dur = if (b.big) 700f else 380f
+            val k = (now - b.t0) / dur
+            if (k >= 1f || k < 0f) { it.remove(); continue }
+            val fade = (1f - k) * (1f - k); val reach = (if (b.big) 70f else 30f) * (1f - (1f - k) * (1f - k))
+            Gfx.glow(b.x, b.y, 3f + reach * 0.15f, 3f + reach * 0.15f, 10f + reach, b.rgb, 0.9f * fade, 0.6f)
+            val n = if (b.big) 10 else 6
+            for (i in 0 until n) {
+                val a = (i * 6.2832f / n) + b.t0 % 7
+                Gfx.box(b.x + kotlin.math.cos(a) * reach, b.h + reach * 0.25f * (1f - k), b.y + kotlin.math.sin(a) * reach, 2.6f, 2.6f, 2.6f, b.rgb, 1f, fade)
+            }
+        }
+    }
 }
 
 // ======================================================================== PONGAR
@@ -93,12 +119,16 @@ class PongarGame : TableGame("pongar") {
     private val ballT = FloatArray(24); private var ballN = 0; private var head = 0; private var lastT = 0L
     private val padT = FloatArray(6); private var padN = 0
     private var started = false
+    private var aimX = Float.NaN
     override val over get() = g.over
     override val won get() = g.youWon
     override val helpSub get() = say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11")
     override val helpSteps get() = listOf(say("Drag one finger left and right: your paddle is the near one (cyan).", "Arrastra un dedo a los lados: tu paleta es la cercana (cian)."))
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; board.gust(0, now); board.gust(1, now); board.gust(2, now) }
+        lastNow = now
+        // the paddle glides to the finger (hand shake no longer makes it jitter)
+        if (!aimX.isNaN()) g.setYou(g.youX + (aimX - g.youX) * (dt * 28f).coerceAtMost(1f))
         g.step(dt)
         if (now - lastT >= 15) {
             lastT = now
@@ -107,8 +137,10 @@ class PongarGame : TableGame("pongar") {
         }
         board.set(0, "${g.you}", now); board.set(1, ":", now); board.set(2, "${g.cpu}", now)
     }
-    override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) { if (kind != UP && f != null) g.setYou(f[0]) }
+    override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) { if (kind != UP && f != null) aimX = f[0] }
     override fun sounds(): List<String> = g.events.map {
+        when (it) { Pongar.HIT_YOU -> burst(g.bx, g.by, Neon.CYAN); Pongar.HIT_CPU -> burst(g.bx, g.by, Neon.MAGENTA); Pongar.WALL -> burst(g.bx, g.by, Neon.WHITE)
+            Pongar.POINT_YOU -> burst(180f, 40f, Neon.CYAN, true); Pongar.POINT_CPU -> burst(180f, 600f, Neon.MAGENTA, true) }
         when (it) { Pongar.WALL -> "wall"; Pongar.HIT_YOU -> "you"; Pongar.HIT_CPU -> "cpu"; Pongar.POINT_YOU -> "point"; Pongar.POINT_CPU -> "miss"; Pongar.WON -> "win"; else -> "lose" }
     }.also { g.events.clear() }
     override fun overTitle() = if (g.youWon) say("YOU WIN", "GANASTE") else say("MACHINE WINS", "GANA LA MÁQUINA")
@@ -162,17 +194,23 @@ class BreakarGame(private val best: Int) : TableGame("breakar") {
         say("Catch the capsules: W = wider paddle, M = one more ball.", "Atrapa las cápsulas: W = paleta más ancha, M = una pelota más."))
     override fun prompt() = if (g.stuck && !g.over) say("Tap to launch", "Toca para lanzar") else null
     private fun rowColor(r: Int) = Neon.hsv(320f - r * 28f)
+    private var aimX = Float.NaN
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..3) board.gust(i, now) }
+        lastNow = now
+        if (!aimX.isNaN()) g.setPad(g.padX + (aimX - g.padX) * (dt * 28f).coerceAtMost(1f))
         g.step(dt)
         board.set(0, pad(g.score, 6), now); board.set(1, "LV${g.level}", now)
         board.set(2, "*".repeat(g.lives.coerceAtLeast(0)), now); board.set(3, "HI" + pad(maxOf(best, g.score), 6), now)
     }
     override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) {
-        if (f != null && kind != UP) g.setPad(f[0])
+        if (f != null && kind != UP) aimX = f[0]
         if (kind == DOWN) g.launch()
     }
     override fun sounds(): List<String> = g.events.map {
+        val b = g.balls.firstOrNull()
+        if (b != null) when (it) { "brick" -> burst(b.x, b.y, Neon.MAGENTA); "hard" -> burst(b.x, b.y, Neon.WHITE); "pad" -> burst(b.x, b.y, Neon.CYAN); "cap" -> burst(g.padX, Breakar.PAD_Y, Neon.LIME, true) }
+        if (it == "level") burst(180f, 200f, Neon.MAGENTA, true)
         when (it) { "wall" -> "wall"; "pad" -> "you"; "brick" -> "brick"; "hard" -> "hard"; "cap" -> "cap"; "lose" -> "miss"; "over" -> "lose"; "level" -> "level"; else -> "launch" }
     }.also { g.events.clear() }
     override fun overTitle() = say("GAME OVER", "FIN DEL JUEGO")
@@ -226,6 +264,7 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
     private fun hue(lv: Int) = Neon.hsv(185f + (lv - 1) * 47f)
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..2) board.gust(i, now) }
+        lastNow = now
         g.step(dt)
         board.set(0, pad(g.score, 6), now); board.set(1, "LINES ${g.lines}", now); board.set(2, "HI" + pad(maxOf(best, g.score), 6), now)
     }
@@ -250,7 +289,10 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
             UP -> if (pid == downPid) { if (!moved && now - t0 < 320) g.rotate(); downPid = -1 }
         }
     }
-    override fun sounds(): List<String> = g.events.map { when (it) { "turn" -> "turn"; "lock" -> "lock"; "row" -> "row"; "level" -> "level"; else -> "lose" } }.also { g.events.clear() }
+    override fun sounds(): List<String> = g.events.map {
+        if (it == "row" || it == "level") burst(180f, wy, hue(g.level), true, 20f)
+        if (it == "lock") burst(180f, wy, hue(g.level), false, 4f)
+        when (it) { "turn" -> "turn"; "lock" -> "lock"; "row" -> "row"; "level" -> "level"; else -> "lose" } }.also { g.events.clear() }
     override fun overTitle() = say("STACKED OUT", "SE LLENÓ")
     override fun overSub() = say("Score ", "Puntos ") + g.score + say(" · lines ", " · filas ") + g.lines + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else ""
     override fun diaryLine() = "game: score ${g.score}, lines ${g.lines}, level ${g.level}" + if (g.score > best) " (new best)" else ""
@@ -311,6 +353,7 @@ class PingbarGame(private val best: Int) : TableGame("pingbar") {
     override fun prompt() = if (g.inLane && !g.over) say("Tap to launch", "Toca para lanzar") else null
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..4) board.gust(i, now) }
+        lastNow = now
         g.step(dt)
         board.set(0, pad(g.score, 7), now); board.set(1, "BALL ${g.ballNo.coerceAtMost(3)}", now)
         board.set(2, "x${g.mult}", now); board.set(3, "HI" + pad(maxOf(best, g.score), 7), now)
@@ -324,6 +367,9 @@ class PingbarGame(private val best: Int) : TableGame("pingbar") {
         }
     }
     override fun sounds(): List<String> = g.events.map {
+        val hh = g.height() + 8f
+        when { it.startsWith("bumper") -> burst(g.x, g.y, Neon.MAGENTA, false, hh); it == "target" -> burst(g.x, g.y, Neon.CYAN, false, hh)
+            it == "ramp" || it == "all" -> burst(g.x, g.y, Neon.LIME, true, hh); it == "drain" -> burst(180f, 620f, Neon.AMBER, true) }
         when { it == "flip" -> "flip"; it.startsWith("bumper") -> "bump"; it == "target" -> "target"; it == "all" -> "all"; it == "ramp" -> "ramp"
             it == "launch" -> "launch"; it == "drain" -> "miss"; it == "over" -> "lose"; else -> "wall" }
     }.filter { it != "wall" }.also { g.events.clear() }

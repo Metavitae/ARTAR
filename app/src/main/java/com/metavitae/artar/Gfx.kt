@@ -15,6 +15,8 @@ import kotlin.math.sin
  */
 object Gfx {
     var error: String? = null
+    /** founder, Nov 27: "more brilliance" — every glow 35 % stronger (pieces only; the calm menus never glow) */
+    const val BRIGHT = 1.35f
     private var flat = 0; private var glow = 0; private var lit = 0
     // cached places in the shaders (hundreds of draws a frame)
     private var fM = 0; private var fR = 0; private var fH = 0; private var fCol = 0; private var fC = 0
@@ -42,8 +44,9 @@ object Gfx {
               float inside = 1.0 - smoothstep(0.0, 1.2, d);
               float deep = clamp(-max(q.x, q.y) / max(min(r.z, r.w), 0.5), 0.0, 1.0);
               vec3 core = mix(col, vec3(1.0), 0.4 + 0.5 * deep);
-              float halo = exp(-3.0 * d / g) * 0.8 * (1.0 - inside);
-              vec3 rgb = (core * inside + col * halo) * a;
+              // 0.3.0 brighter: a tight hot halo plus a wide soft one
+              float halo = (exp(-3.0 * d / g) * 0.95 + exp(-1.1 * d / g) * 0.35) * (1.0 - inside);
+              vec3 rgb = (core * inside * 1.15 + col * halo) * a;
               gl_FragColor = vec4(rgb, max(rgb.r, max(rgb.g, rgb.b)));
             }""")
         lit = program(
@@ -52,9 +55,9 @@ object Gfx {
             void main(){
               vec3 nn = normalize(vn);
               float d = max(dot(nn, normalize(vec3(-0.35, 1.0, 0.55))), 0.0);
-              float rim = pow(1.0 - abs(nn.y), 2.0) * 0.25;
-              vec3 c = col * (0.42 + 0.58 * d) + col * rim;
-              c = mix(c, vec3(1.0), e * 0.45) + col * e * 0.4;
+              float rim = pow(1.0 - abs(nn.y), 2.0) * (0.3 + 0.5 * e);
+              vec3 c = col * (0.45 + 0.6 * d) + col * rim;
+              c = mix(c, vec3(1.0), e * 0.5) + col * e * 0.6;
               gl_FragColor = vec4(c * a, a);
             }""")
         fM = u(flat, "m"); fR = u(flat, "r"); fH = u(flat, "h"); fCol = u(flat, "col"); fC = GLES20.glGetAttribLocation(flat, "c")
@@ -91,7 +94,7 @@ object Gfx {
         GLES20.glUseProgram(glow)
         GLES20.glUniformMatrix4fv(gM, 1, false, m, 0)
         GLES20.glUniform4f(gR, cx, cy, hx, hy); GLES20.glUniform1f(gG, halo); GLES20.glUniform1f(gH, h)
-        GLES20.glUniform3f(gCol, r(rgb), g(rgb), b(rgb)); GLES20.glUniform1f(gA, alpha)
+        GLES20.glUniform3f(gCol, r(rgb), g(rgb), b(rgb)); GLES20.glUniform1f(gA, alpha * BRIGHT)
         quad(gC)
     }
     private val wallM = FloatArray(16)
