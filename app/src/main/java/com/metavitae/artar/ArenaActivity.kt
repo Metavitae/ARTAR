@@ -1,0 +1,316 @@
+package com.metavitae.artar
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import com.google.ar.core.ArCoreApk
+import com.metavitae.artar.Look.say
+import kotlin.math.hypot
+
+/**
+ * A game on the table (step 1: PONGAR against the machine).
+ * Calm screen parts here (back, help, score, hints, size, move table); the table and the pieces are in Stage.
+ * exported so CC can open it over adb: am start -n com.metavitae.artar/.ArenaActivity
+ */
+class ArenaActivity : ComponentActivity() {
+    private lateinit var root: FrameLayout
+    private var preview: PreviewView? = null
+    private var gl: GLSurfaceView? = null
+    private var stage: Stage? = null
+    private lateinit var scoreYou: TextView; private lateinit var scoreCpu: TextView
+    private lateinit var hint: TextView
+    private lateinit var sizeLbl: TextView
+    private lateinit var bottom: LinearLayout
+    private lateinit var overBox: LinearLayout; private lateinit var overTitle: TextView; private lateinit var overSub: TextView
+    private var card: View? = null
+    private val ui = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("artar", MODE_PRIVATE) }
+    private var arOn = false
+    private var built = false
+    private var hintCode = Stage.H_NONE
+    private var tempMsg: String? = null; private var tempUntil = 0L
+
+    private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { removeCard(); camReady() } else { diary("camera refused"); intent.putExtra("noCam", true).putExtra("noAr", true); recreate() }
+    }
+
+    private fun dp(v: Float) = Look.dp(this, v)
+    fun diary(line: String) = Diary.write(this, "pongar", line)
+    private fun hasCam() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Sfx.init()
+        root = FrameLayout(this).apply { setBackgroundColor(Look.VOID) }
+        setContentView(root)
+        hideBars()
+        decide(0)
+    }
+
+    /** Google AR on phones that have it (8T); tap-to-place on the others (POCO). It may answer "still checking" at first. */
+    private fun decide(tries: Int) {
+        val st = runCatching { ArCoreApk.getInstance().checkAvailability(this) }.getOrDefault(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE)
+        if (st.isTransient && tries < 15) { ui.postDelayed({ decide(tries + 1) }, 200); return }
+        arOn = st == ArCoreApk.Availability.SUPPORTED_INSTALLED && !intent.getBooleanExtra("noAr", false)
+        diary("PONGAR ${BuildConfig.VERSION_NAME} on ${Build.MODEL}: " + if (arOn) "Google AR" else "tap-to-place (Google AR: $st)")
+        build()
+    }
+
+    private fun build() {
+        val noCam = intent.getBooleanExtra("noCam", false)
+        if (!arOn && !noCam) {
+            preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
+            root.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        }
+        val st = Stage(this, arOn, prefs.getFloat("pongar.size", 0.6f)); stage = st
+        gl = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(2); setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            if (!arOn) { holder.setFormat(PixelFormat.TRANSLUCENT); setZOrderMediaOverlay(true) }
+            preserveEGLContextOnPause = true
+            setRenderer(st); renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            setOnTouchListener { _, e -> touch(e); true }
+        }
+        root.addView(gl, FrameLayout.LayoutParams(-1, -1))
+        hud()
+        built = true
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) gl?.onResume()
+        when {
+            noCam -> { Toast.makeText(this, say("No camera: the field shows on its own", "Sin cámara: el campo se muestra solo"), Toast.LENGTH_LONG).show(); firstHelp() }
+            hasCam() -> camReady()
+            else -> cameraCard()
+        }
+    }
+
+    private fun camReady() {
+        if (arOn) { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && stage?.resumeAr() == false) arFailed() }
+        else startCamera()
+        firstHelp()
+    }
+
+    private fun arFailed() {
+        diary("Google AR could not start: ${stage?.failed} · tap-to-place instead")
+        intent.putExtra("noAr", true); recreate()
+    }
+
+    private fun startCamera() {
+        val pv = preview ?: return
+        val f = ProcessCameraProvider.getInstance(this)
+        f.addListener({
+            runCatching {
+                val pro = f.get()
+                val pre = Preview.Builder().build().also { it.setSurfaceProvider(pv.surfaceProvider) }
+                pro.unbindAll(); pro.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pre)
+            }.onFailure { diary("camera would not start: ${it.javaClass.simpleName}") }
+        }, mainExecutor)
+    }
+
+    override fun onResume() {
+        super.onResume(); hideBars()
+        if (!built) return
+        gl?.onResume()
+        if (arOn && hasCam() && stage?.resumeAr() == false) arFailed()
+    }
+    override fun onPause() { super.onPause(); if (built) { gl?.onPause(); stage?.pauseAr() } }
+    override fun onDestroy() { super.onDestroy(); stage?.closeAr() }
+
+    @Suppress("DEPRECATION")
+    private fun hideBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let { it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        } else window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+
+    // ---------------------------------------------------------------- calm screen parts
+    private fun hud() {
+        val m = dp(14f)
+        root.addView(Look.chip(this, "←") { finish() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.START).apply { setMargins(m, m + dp(10f), m, m) })
+        root.addView(Look.chip(this, "?") { help() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.END).apply { setMargins(m, m + dp(10f), m, m) })
+
+        // the score: big calm digits, the machine's on top (it plays the far end)
+        val sc = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun col(label: String): TextView {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            val n = Look.text(this, "0", 40f, Look.INK, digits = true).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+            box.addView(n); box.addView(Look.text(this, label, 10f, Look.DIM).apply { letterSpacing = 0.2f })
+            sc.addView(box, LinearLayout.LayoutParams(dp(78f), -2)); return n
+        }
+        scoreYou = col(say("YOU", "TÚ"))
+        sc.addView(Look.text(this, ":", 34f, Look.DIM, digits = true))
+        scoreCpu = col(say("MACHINE", "MÁQUINA"))
+        sc.background = Look.box(this, 0x99040510.toInt(), Look.LINE, 2f); sc.setPadding(dp(6f), dp(4f), dp(6f), dp(6f))
+        root.addView(sc, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = m + dp(6f) })
+
+        hint = Look.text(this, "", 14f).apply {
+            gravity = Gravity.CENTER; background = Look.box(this@ArenaActivity, Look.PANEL, Look.LINE, 3f)
+            setPadding(dp(16f), dp(10f), dp(16f), dp(10f)); visibility = View.GONE
+        }
+        root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(104f); leftMargin = dp(24f); rightMargin = dp(24f) })
+
+        bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sizeLbl = Look.text(this, "", 22f, Look.DIM, digits = true).apply { setPadding(0, 0, dp(14f), 0) }
+        bottom.addView(sizeLbl)
+        bottom.addView(Look.chip(this, say("Move table", "Mover mesa")) { diary("move table asked"); stage?.moveTable() })
+        root.addView(bottom, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28f) })
+        showSize(false)
+
+        overBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE
+            background = Look.box(this@ArenaActivity, Look.PANEL, Look.LINE, 3f); setPadding(dp(24f), dp(20f), dp(24f), dp(20f))
+        }
+        overTitle = Look.text(this, "", 48f, Look.INK, digits = true).apply { gravity = Gravity.CENTER }
+        overSub = Look.text(this, "", 14f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(4f), 0, dp(16f)) }
+        overBox.addView(overTitle); overBox.addView(overSub)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        row.addView(Look.chip(this, say("Play again", "Otra vez"), strong = true) { overBox.visibility = View.GONE; stage?.newMatch() })
+        row.addView(View(this), LinearLayout.LayoutParams(dp(10f), 1))
+        row.addView(Look.chip(this, say("Menu", "Menú")) { finish() })
+        overBox.addView(row)
+        root.addView(overBox, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+    }
+
+    private fun showSize(flash: Boolean) {
+        val m = stage?.sizeM ?: return
+        sizeLbl.text = say("Field ", "Campo ") + Stage.label(Stage.round(m))
+        if (flash) message(say("Field ", "Campo ") + Stage.label(Stage.round(m)) + say(" long", " de largo"), 900)
+    }
+
+    private fun message(s: String, ms: Long) { tempMsg = s; tempUntil = System.currentTimeMillis() + ms; showHint(); ui.postDelayed({ showHint() }, ms + 30) }
+
+    private fun showHint() {
+        val temp = if (System.currentTimeMillis() < tempUntil) tempMsg else null
+        val s = temp ?: when (hintCode) {
+            Stage.H_SEARCH -> say("Move the phone slowly over the table", "Mueve el teléfono despacio sobre la mesa")
+            Stage.H_AIM -> say("Tap the table to lay the field there.\nTwo fingers change its size.", "Toca la mesa para poner el campo ahí.\nDos dedos cambian su tamaño.")
+            Stage.H_TAP -> say("Tap where the field goes.\nTwo fingers change its size.", "Toca donde va el campo.\nDos dedos cambian su tamaño.")
+            Stage.H_LOST -> say("Lost the table. Point at it again,\nor tap to put the field here.", "Perdí la mesa. Apunta otra vez,\no toca para poner el campo aquí.")
+            else -> null
+        }
+        hint.text = s ?: ""; hint.visibility = if (s == null) View.GONE else View.VISIBLE
+    }
+
+    // ---------------------------------------------------------------- from the table (GL thread)
+    fun onHint(code: Int) = runOnUiThread { hintCode = code; showHint() }
+    fun onPlacing() = runOnUiThread { bottom.visibility = View.VISIBLE }
+    fun onPlaced() = runOnUiThread {
+        Sfx.play("place")
+        message(say("Drag a finger left and right\nto move your paddle (the near one)", "Arrastra un dedo a los lados\npara mover tu paleta (la cercana)"), 4000)
+    }
+    fun onMissed() = runOnUiThread {
+        Toast.makeText(this, say("Can't see the table yet. Move the phone slowly over it, then tap.", "Aún no veo la mesa. Mueve el teléfono despacio sobre ella y toca."), Toast.LENGTH_SHORT).show()
+    }
+    fun onScore(you: Int, cpu: Int) = runOnUiThread { scoreYou.text = "$you"; scoreCpu.text = "$cpu" }
+    fun onOver(won: Boolean, you: Int, cpu: Int, longest: Int, seconds: Float) = runOnUiThread {
+        val t = seconds.toInt()
+        diary("match: you $you, machine $cpu (" + (if (won) "you win" else "machine wins") + "), longest rally $longest, ${t / 60} min ${t % 60} s of play, field ${Stage.label(Stage.round(stage?.sizeM ?: 0f))}, " + if (arOn) "Google AR" else "tap-to-place")
+        overTitle.text = if (won) say("YOU WIN", "GANASTE") else say("MACHINE WINS", "GANA LA MÁQUINA")
+        overTitle.setTextColor(if (won) Look.INK else Look.DIM)
+        overSub.text = "$you – $cpu · " + say("longest rally ", "peloteo más largo ") + longest
+        overBox.visibility = View.VISIBLE
+    }
+
+    // ---------------------------------------------------------------- touch
+    private var pinch = 0f; private var pinched = false
+    private var downX = 0f; private var downY = 0f; private var downT = 0L
+
+    /** Two fingers anywhere change the field's size, before and after placing; they never move the paddle (Six Suns GP's way). */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val st = stage
+        if (st == null || card != null || overBox.visibility == View.VISIBLE || ev.pointerCount < 2) return super.dispatchTouchEvent(ev)
+        val d = hypot(ev.getX(1) - ev.getX(0), ev.getY(1) - ev.getY(0))
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> { pinch = d; pinched = true; st.finger(false) }
+            MotionEvent.ACTION_MOVE -> if (pinch > 30f && d > 30f) {
+                st.sizeM = (st.sizeM * d / pinch).coerceIn(Stage.MIN_M, Stage.MAX_M); pinch = d; showSize(true)
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                pinch = 0f; val r = Stage.round(st.sizeM); st.sizeM = r
+                prefs.edit().putFloat("pongar.size", r).apply(); showSize(false); diary("field size ${Stage.label(r)}")
+            }
+        }
+        return true
+    }
+
+    private fun touch(e: MotionEvent) {
+        val st = stage ?: return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { pinched = false; downX = e.x; downY = e.y; downT = e.eventTime; st.finger(true, e.x, e.y) }
+            MotionEvent.ACTION_MOVE -> if (!pinched) st.finger(true, e.x, e.y)
+            MotionEvent.ACTION_UP -> {
+                st.finger(false)
+                if (!pinched && hypot(e.x - downX, e.y - downY) < dp(18f) && e.eventTime - downT < 600) st.tap(e.x, e.y)
+            }
+            MotionEvent.ACTION_CANCEL -> st.finger(false)
+        }
+    }
+
+    // ---------------------------------------------------------------- cards (first run, help)
+    private fun firstHelp() { if (!prefs.getBoolean("pongar.helpSeen", false)) { prefs.edit().putBoolean("pongar.helpSeen", true).apply(); help() } }
+
+    private fun help() {
+        val place = if (arOn) say("Point the phone at a table, move it slowly, then tap the table: the field lies there.", "Apunta el teléfono a una mesa, muévelo despacio y toca la mesa: el campo queda ahí.")
+                    else say("Point the phone at a table and tap where the field goes.", "Apunta el teléfono a una mesa y toca donde va el campo.")
+        showCard("PONGAR", say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11"), listOf(
+            place,
+            say("Two fingers make the field bigger or smaller, any time.", "Dos dedos hacen el campo más grande o más chico, cuando quieras."),
+            say("Drag one finger left and right: your paddle is the near one.", "Arrastra un dedo a los lados: tu paleta es la cercana."),
+            say("\"Move table\" lays the field somewhere else.", "\"Mover mesa\" pone el campo en otro lugar.")),
+            say("Got it", "Entendido")) { removeCard() }
+    }
+
+    private fun cameraCard() {
+        showCard(say("Your table, through the camera", "Tu mesa, a través de la cámara"),
+            say("The game lies on your real table", "El juego queda sobre tu mesa de verdad"),
+            listOf(say("ARTAR.io needs the camera to show your table.", "ARTAR.io necesita la cámara para mostrar tu mesa."),
+                say("The picture stays on the phone: nothing is recorded or sent.", "La imagen se queda en el teléfono: nada se graba ni se envía.")),
+            say("Allow camera", "Permitir cámara")) { askCam.launch(Manifest.permission.CAMERA) }
+    }
+
+    private fun showCard(title: String, sub: String, steps: List<String>, button: String, onTap: () -> Unit) {
+        removeCard()
+        val dim = FrameLayout(this).apply { setBackgroundColor(0xCC04050D.toInt()); isClickable = true }
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Look.box(this@ArenaActivity, Look.PANEL, Look.LINE, 3f)
+            setPadding(dp(22f), dp(20f), dp(22f), dp(20f))
+        }
+        p.addView(Look.text(this, title, 34f, Look.INK, digits = true))
+        p.addView(Look.text(this, sub, 13f, Look.DIM).apply { setPadding(0, 0, 0, dp(14f)) })
+        steps.forEachIndexed { i, s ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10f)) }
+            row.addView(Look.text(this, "${i + 1}", 22f, Look.CYAN, digits = true), LinearLayout.LayoutParams(dp(26f), -2))
+            row.addView(Look.text(this, s, 15f, Look.INK).apply { setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(0, -2, 1f))
+            p.addView(row)
+        }
+        p.addView(Look.chip(this, button, strong = true) { onTap() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
+        dim.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = dp(24f); rightMargin = dp(24f) })
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        card = dim; stage?.paused = true
+    }
+
+    private fun removeCard() { card?.let { root.removeView(it) }; card = null; stage?.paused = false }
+
+    @Deprecated("Back closes a card first")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() { if (card != null && hasCam()) removeCard() else super.onBackPressed() }
+}
