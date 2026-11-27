@@ -330,11 +330,10 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         if (key != fitKey) { fitKey = key; fitK = fit() }
         look(fitK)
         val t = tapAt; tapAt = null
-        val now = rotNow
         // while placing, the field follows the phone; the tap pins it to how the phone is held right then
-        if (placing && now != null) { System.arraycopy(now, 0, rotRef, 0, 16); haveRef = true }
-        if (t != null && placing) { placing = false; a.onPlaced(); a.diary("placed (tap-to-place) · fits the screen" + if (now != null) " · held by the motion sensor" else " · no motion sensor") }
-        if (!placing && haveRef && now != null) hold(now)
+        if (placing) resetTurn()
+        if (t != null && placing) { placing = false; resetTurn(); a.onPlaced(); a.diary("placed (tap-to-place) · fits the screen" + if (gyroOn) " · held by the gyroscope" else " · no gyroscope") }
+        if (!placing && gyroOn) hold()
         faceX = 0f; faceZ = 1f
         setTable(0f, 0f, 0f)
         hint(if (placing) H_TAP else H_NONE)
@@ -345,36 +344,48 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
     // ---------------------------------------------------------------- POCO: the motion sensor holds the field (founder, Nov 27, route 1)
     // Rumble's way on the POCO: turning or tilting the phone turns the pretend view the other way, so the field seems
     // to stay on the table. Sliding the phone is not felt (no camera tracking), so the field slides with it.
-    @Volatile private var rotNow: FloatArray? = null
-    private val rotRef = FloatArray(16); private var haveRef = false
-    private val dRot = FloatArray(16); private val refCol = FloatArray(16); private val held2 = FloatArray(16)
+    // 0.4.2 (founder: "it shakes even when I hold still"): the POCO's ready-made rotation sensor (MediaTek's) jitters,
+    // so the raw gyroscope (ST lsm6dso, 200 Hz) is added up here instead: smooth, and tiny turns below the hand's
+    // stillness are ignored, so a still phone keeps a still field.
+    private val turn = FloatArray(16).also { Matrix.setIdentityM(it, 0) }   // how the view turned since the tap
+    private val turnTmp = FloatArray(16); private val turnStep = FloatArray(16); private val turnCopy = FloatArray(16)
+    private val lock = Any()
+    @Volatile private var gyroOn = false
+    private var lastGyroNs = 0L
+    private val held2 = FloatArray(16)
     fun resumeSensor() {
         if (arOn) return
         val sm = a.getSystemService(android.hardware.SensorManager::class.java) ?: return
-        val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR) ?: return
-        sm.registerListener(this, s, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) ?: return
+        lastGyroNs = 0L
+        gyroOn = sm.registerListener(this, s, android.hardware.SensorManager.SENSOR_DELAY_GAME)
     }
-    fun pauseSensor() { runCatching { a.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(this) } }
+    fun pauseSensor() { gyroOn = false; runCatching { a.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(this) } }
     override fun onAccuracyChanged(s: android.hardware.Sensor?, acc: Int) {}
     override fun onSensorChanged(e: android.hardware.SensorEvent) {
-        val m = FloatArray(16)
-        runCatching { android.hardware.SensorManager.getRotationMatrixFromVector(m, e.values) }.onSuccess { rotNow = m }
+        val ns = e.timestamp; val last = lastGyroNs; lastGyroNs = ns
+        if (last == 0L) return
+        val dt = ((ns - last) / 1e9f).coerceIn(0f, 0.05f)
+        val wx = e.values[0]; val wy = e.values[1]; val wz = e.values[2]
+        val w = sqrt(wx * wx + wy * wy + wz * wz)
+        if (w < 0.02f) return                       // a still hand (and the sensor's own noise): no turn
+        // the world, seen from the phone, turns the other way: turn = R(-w dt) x turn
+        val deg = -Math.toDegrees((w * dt).toDouble()).toFloat()
+        synchronized(lock) {
+            Matrix.setRotateM(turnStep, 0, deg, wx / w, wy / w, wz / w)
+            Matrix.multiplyMM(turnTmp, 0, turnStep, 0, turn, 0)
+            System.arraycopy(turnTmp, 0, turn, 0, 16)
+        }
     }
-    /** the view now = (how the phone turned since the tap) applied to the view at the tap. Sensor matrices are row-major:
-     *  read as GL's column-major they are already transposed, which is what the turn needs (R_now^T x R_ref). */
-    private fun hold(now: FloatArray) {
-        Matrix.transposeM(refCol, 0, rotRef, 0)
-        Matrix.multiplyMM(dRot, 0, now, 0, refCol, 0)
-        Matrix.multiplyMM(held2, 0, dRot, 0, viewM, 0)
+    private fun resetTurn() { synchronized(lock) { Matrix.setIdentityM(turn, 0) } }
+    /** the view now = (how the phone turned since the tap) applied to the view at the tap */
+    private fun hold() {
+        synchronized(lock) { System.arraycopy(turn, 0, turnCopy, 0, 16) }
+        Matrix.multiplyMM(held2, 0, turnCopy, 0, viewM, 0)
         System.arraycopy(held2, 0, viewM, 0, 16)
         Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
     }
-    /** the pretend phone: above and behind your end of the field, looking down at it; k = how far back */
-    private fun look(k: Float) {
-        val L = sizeM; val up = game.tall / 640f * L
-        Matrix.setLookAtM(viewM, 0, 0f, (0.95f * L + up * 0.4f) * k, 0.85f * L * k, 0f, up * 0.3f, -0.08f * L, 0f, 1f, 0f)
-        Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
-    }
+
     /** the nearest view that shows the whole game (plate corners, and its tallest part) inside the safe part of the screen */
     private fun fit(): Float {
         faceX = 0f; faceZ = 1f; setTable(0f, 0f, 0f)
