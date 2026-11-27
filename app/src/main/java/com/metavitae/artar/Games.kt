@@ -50,6 +50,12 @@ abstract class TableGame(val id: String) {
     open val score: Int get() = -1
     /** two fingers may resize now (pinball: only while the ball waits in the lane, both thumbs are flippers) */
     open val pinchOk: Boolean get() = true
+    /** how tall the game stands (field units), so the POCO's view can fit all of it on the screen */
+    open val tall: Float get() = 130f
+    /** two phones: the host's game wants a new match (the friend asked) */
+    open val wantsNew: Boolean get() = false
+    /** "Play again" was tapped on this phone */
+    open fun again() {}
     /** a short hint for the calm hint line, or null */
     open fun prompt(): String? = null
     abstract fun step(dt: Float, now: Long)
@@ -120,16 +126,58 @@ class PongarGame : TableGame("pongar") {
     private val padT = FloatArray(6); private var padN = 0
     private var started = false
     private var aimX = Float.NaN
+    /** two phones (null = against the machine); host = this phone runs the match */
+    private val duo = Duo.now
+    private var lastSend = 0L
+    private var pushed = 0
+    init { duo?.againAsked = false }
     override val over get() = g.over
     override val won get() = g.youWon
-    override val helpSub get() = say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11")
-    override val helpSteps get() = listOf(say("Drag one finger left and right: your paddle is the near one (cyan).", "Arrastra un dedo a los lados: tu paleta es la cercana (cian)."))
+    override val tall = 120f
+    override val wantsNew get() = duo != null && duo.host && duo.againAsked && g.over
+    override val helpSub get() = if (duo == null) say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11")
+        else say("1970s · you against your friend · first to 11", "Años 70 · tú contra tu amigo · gana quien llega a 11")
+    override val helpSteps get() = listOfNotNull(say("Drag one finger left and right: your paddle is the near one (cyan).", "Arrastra un dedo a los lados: tu paleta es la cercana (cian)."),
+        if (duo != null) say("Two phones: each lays the field on the same table, at opposite ends. The friend's paddle is the far one (magenta).", "Dos teléfonos: cada uno pone el campo en la misma mesa, en lados opuestos. La paleta del amigo es la lejana (magenta).") else null)
+    override fun prompt(): String? {
+        val d = duo ?: return null
+        return when {
+            d.host && !d.everHeard() -> say("Waiting for your friend.\nTap 👥 and let them scan the code.", "Esperando a tu amigo.\nToca 👥 y deja que escanee el código.")
+            !d.host && !d.everHeard() -> say("Looking for your friend's table…\nSame Wi-Fi, close by.", "Buscando la mesa de tu amigo…\nMisma Wi-Fi, cerca.")
+            !d.heard() && !g.over -> say("Your friend's phone is not heard.\nStay on the same Wi-Fi.", "No se oye el teléfono de tu amigo.\nQuédense en la misma Wi-Fi.")
+            else -> null
+        }
+    }
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; board.gust(0, now); board.gust(1, now); board.gust(2, now) }
         lastNow = now
         // the paddle glides to the finger (hand shake no longer makes it jitter)
         if (!aimX.isNaN()) g.setYou(g.youX + (aimX - g.youX) * (dt * 28f).coerceAtMost(1f))
-        g.step(dt)
+        val d = duo
+        when {
+            d == null -> g.step(dt)
+            d.host -> {
+                // both paddles from the same moment: the friend's newest place, then one step of rules
+                if (d.heard()) { g.setCpu(g.cpuX + (d.friendX - g.cpuX) * (dt * 28f).coerceAtMost(1f)); g.step(dt, machine = false) }
+                while (pushed < g.events.size) d.hostEvent(g.events[pushed++])
+                if (now - lastSend >= 33) { lastSend = now; d.sendState(g.bx, g.by, g.vx, g.vy, g.youX, g.cpuX, g.you, g.cpu, g.wait, g.over, g.rally) }
+            }
+            else -> {
+                val s = d.state; d.state = null
+                val mine = g.youX
+                if (s != null) {
+                    // the host's match, turned round: its far end is my near end
+                    g.show(360f - s[0], 640f - s[1], -s[2], -s[3], mine, 360f - s[4], s[7].toInt(), s[6].toInt(), s[8], s[9] > 0.5f, s[10].toInt())
+                } else g.coast(dt)
+                g.setYou(mine)
+                while (true) {
+                    val e = d.events.poll() ?: break
+                    g.events.add(when (e) { Pongar.HIT_YOU -> Pongar.HIT_CPU; Pongar.HIT_CPU -> Pongar.HIT_YOU; Pongar.POINT_YOU -> Pongar.POINT_CPU
+                        Pongar.POINT_CPU -> Pongar.POINT_YOU; Pongar.WON -> Pongar.LOST; Pongar.LOST -> Pongar.WON; else -> e })
+                }
+                if (now - lastSend >= 33) { lastSend = now; d.sendPaddle(360f - g.youX) }
+            }
+        }
         if (now - lastT >= 15) {
             lastT = now
             if (g.wait <= 0f) { ballT[head * 2] = g.bx; ballT[head * 2 + 1] = g.by; head = (head + 1) % 12; ballN = (ballN + 1).coerceAtMost(12) } else ballN = 0
@@ -137,15 +185,22 @@ class PongarGame : TableGame("pongar") {
         }
         board.set(0, "${g.you}", now); board.set(1, ":", now); board.set(2, "${g.cpu}", now)
     }
+    /** the friend's phone: "Play again" asks the host */
+    override fun again() { duo?.let { if (!it.host) it.sendAgain() } }
     override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) { if (kind != UP && f != null) aimX = f[0] }
     override fun sounds(): List<String> = g.events.map {
         when (it) { Pongar.HIT_YOU -> burst(g.bx, g.by, Neon.CYAN); Pongar.HIT_CPU -> burst(g.bx, g.by, Neon.MAGENTA); Pongar.WALL -> burst(g.bx, g.by, Neon.WHITE)
             Pongar.POINT_YOU -> burst(180f, 40f, Neon.CYAN, true); Pongar.POINT_CPU -> burst(180f, 600f, Neon.MAGENTA, true) }
         when (it) { Pongar.WALL -> "wall"; Pongar.HIT_YOU -> "you"; Pongar.HIT_CPU -> "cpu"; Pongar.POINT_YOU -> "point"; Pongar.POINT_CPU -> "miss"; Pongar.WON -> "win"; else -> "lose" }
-    }.also { g.events.clear() }
-    override fun overTitle() = if (g.youWon) say("YOU WIN", "GANASTE") else say("MACHINE WINS", "GANA LA MÁQUINA")
-    override fun overSub() = "${g.you} – ${g.cpu} · " + say("longest rally ", "peloteo más largo ") + g.longest
-    override fun diaryLine() = "match: you ${g.you}, machine ${g.cpu} (" + (if (g.youWon) "you win" else "machine wins") + "), longest rally ${g.longest}"
+    }.also { g.events.clear(); pushed = 0 }
+    override fun overTitle() = if (g.youWon) say("YOU WIN", "GANASTE") else if (duo != null) say("FRIEND WINS", "GANA TU AMIGO") else say("MACHINE WINS", "GANA LA MÁQUINA")
+    override fun overSub() = "${g.you} – ${g.cpu} · " + say("longest rally ", "peloteo más largo ") + g.longest +
+        if (duo != null && !duo.host) say("\nThe host's \"Play again\" starts the next match.", "\nEl \"Otra vez\" del anfitrión empieza la siguiente.") else ""
+    override fun diaryLine(): String {
+        val who = if (duo == null) "machine" else "friend"
+        return (if (duo == null) "match" else "two-phone match (" + (if (duo.host) "host" else "friend's phone") + ")") +
+            ": you ${g.you}, $who ${g.cpu} (" + (if (g.youWon) "you win" else "$who wins") + "), longest rally ${g.longest}"
+    }
 
     override fun draw(now: Long) {
         field()
@@ -250,6 +305,7 @@ class BreakarGame(private val best: Int) : TableGame("breakar") {
 // ======================================================================== TETRAR
 /** The well stands upright on the table like a glass case, facing you (9 x 16, Chat's limits). */
 class TetrarGame(private val best: Int) : TableGame("tetrar") {
+    override val tall = 680f
     private val g = Tetrar()
     private val cs = 34f; private val ox = 180f - Tetrar.C * 34f / 2f; private val wy = 320f
     override val plate = floatArrayOf(180f, 320f, 172f, 46f)
@@ -336,6 +392,7 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
 
 // ======================================================================== PINGBAR
 class PingbarGame(private val best: Int) : TableGame("pingbar") {
+    override val tall = 240f
     private val g = Pingbar()
     override val tilt = 6.5f
     override val plate = floatArrayOf(180f, 320f, 186f, 330f)

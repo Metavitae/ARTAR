@@ -41,7 +41,7 @@ class HomeActivity : ComponentActivity() {
         col.addView(Look.text(this, title, 52f).apply { gravity = Gravity.CENTER; letterSpacing = 0.04f; setPadding(0, dp(6f), 0, dp(22f)) })
 
         val tiles = listOf(
-            tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) { play("pongar") },
+            tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) { pongarCard() },
             tile(Glyph.BRICKS, "BLOCK BREAKAR", Look.MAGENTA, say("1980s. Break the wall, keep the ball alive.", "Años 80. Rompe el muro, no dejes caer la pelota."), true) { play("breakar") },
             tile(Glyph.STACK, "TETRAR", Look.CYAN, say("Falling shapes. Fill a row to clear it.", "Figuras que caen. Llena una fila para borrarla."), true) { play("tetrar") },
             tile(Glyph.PIN, "PINGBAR", Look.AMBER, say("Pinball with two floors on the bar table.", "Pinball de dos pisos sobre la mesa del bar."), true) { play("pingbar") })
@@ -64,6 +64,7 @@ class HomeActivity : ComponentActivity() {
         setContentView(root)
         // the screen blows in: the title, then each game in turn
         val gust = Gust.on(root)
+        homeRoot = root; homeGust = gust
         gust.reveal(col.getChildAt(1), intArrayOf(Look.INK, Look.CYAN), 80)
         tiles.forEachIndexed { i, t -> gust.reveal(t, intArrayOf(intArrayOf(Look.INK, Look.MAGENTA, Look.CYAN, Look.AMBER)[i], Look.INK), 300L + i * 160L) }
         gust.reveal(row, intArrayOf(Look.DIM, Look.INK), 1000)
@@ -71,6 +72,34 @@ class HomeActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); Music.play(this, R.raw.music_home, true, 0.55f) }
     override fun onPause() { super.onPause(); Music.stop() }
+
+    /** PONGAR: against the machine, or two phones (founder: "two phones plus playing the machine alone") */
+    private var card: View? = null
+    private lateinit var homeRoot: FrameLayout
+    private lateinit var homeGust: Gust
+    private fun pongarCard() {
+        val root = homeRoot
+        val dim = FrameLayout(this).apply { setBackgroundColor(0xCC04050D.toInt()); isClickable = true; setOnClickListener { close() } }
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Look.box(this@HomeActivity, Look.PANEL, Look.LINE, 3f); isClickable = true
+            setPadding(dp(22f), dp(20f), dp(22f), dp(20f))
+        }
+        p.addView(Look.text(this, "PONGAR", 34f, Look.INK, digits = true))
+        p.addView(Look.text(this, say("Who do you play?", "¿Contra quién juegas?"), 13f, Look.DIM).apply { setPadding(0, 0, 0, dp(14f)) })
+        fun opt(label: String, strong: Boolean, go: () -> Unit) = p.addView(Look.chip(this, label, strong) { close(); go() }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
+        opt(say("Against the machine", "Contra la máquina"), true) { play("pongar") }
+        opt(say("Host: play a friend", "Anfitrión: juega con un amigo"), false) { startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", "pongar").putExtra("host", true)) }
+        opt(say("Join a friend (scan their code)", "Unirse a un amigo (escanea su código)"), false) { startActivity(Intent(this, ScanActivity::class.java)) }
+        p.addView(Look.text(this, say("Two phones: same Wi-Fi, close by. Each lays its field on the same table, at opposite ends.", "Dos teléfonos: misma Wi-Fi, cerca. Cada uno pone su campo en la misma mesa, en lados opuestos."), 12f, Look.DIM).apply { setLineSpacing(0f, 1.2f) })
+        dim.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = dp(24f); rightMargin = dp(24f) })
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        card = dim
+        homeGust.bringToFront(); homeGust.reveal(p, intArrayOf(Look.INK, Look.CYAN), 0)
+    }
+    private fun close() { card?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; card = null }
+    @Deprecated("Back closes the card first")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() { if (card != null) close() else super.onBackPressed() }
 
     private fun play(id: String) = startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", id))
 

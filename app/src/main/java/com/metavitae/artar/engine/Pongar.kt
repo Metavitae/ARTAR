@@ -54,6 +54,14 @@ class Pongar(seed: Long = System.nanoTime()) {
 
     fun speed() = hypot(vx, vy)
 
+    /** Two phones: the friend's phone shows the host's match (already turned round to its own end); no rules run here. */
+    fun show(bx: Float, by: Float, vx: Float, vy: Float, youX: Float, cpuX: Float, you: Int, cpu: Int, wait: Float, over: Boolean, rally: Int) {
+        this.bx = bx; this.by = by; this.vx = vx; this.vy = vy; setYou(youX); setCpu(cpuX)
+        this.you = you; this.cpu = cpu; this.wait = wait; this.over = over; this.rally = rally; longest = maxOf(longest, rally)
+    }
+    /** The friend's phone between two messages: the ball keeps flying, so it looks smooth (the next message corrects it). */
+    fun coast(dt: Float) { if (!over && wait <= 0f) { bx = (bx + vx * dt).coerceIn(0f, FW); by += vy * dt } else if (wait > 0f) wait -= dt }
+
     /** One step of play; dt in seconds. machine = false leaves the far paddle alone (checks). */
     fun step(dt: Float, machine: Boolean = true) {
         if (over) return

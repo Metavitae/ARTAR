@@ -55,6 +55,9 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
     fun cancelTouches() { touches.add(floatArrayOf(-1f, 0f, 0f, 0f)) }
     fun moveTable() { moveAsked = true }
     fun newMatch() { newAsked = true }
+    /** two phones, the friend's "Play again": ask the host (the match itself stays the host's) */
+    @Volatile private var againTap = false
+    fun again() { againTap = true }
 
     // ---------------------------------------------------------------- Google AR
     private var session: Session? = null
@@ -109,8 +112,6 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
     private val viewM = FloatArray(16); private val proj = FloatArray(16); private val vp = FloatArray(16)
     private val tableM = FloatArray(16); private val model = FloatArray(16); private val mvp = FloatArray(16)
     private val inv = FloatArray(16); private val v4 = FloatArray(4); private val r4 = FloatArray(4)
-    /** POCO: where the field's middle is on the pretend table. */
-    private var px = 0f; private var pz = 0f
 
     // ---------------------------------------------------------------- play
     private var game: TableGame = newGame()
@@ -144,6 +145,8 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         lastMs = now
         GLES20.glDepthMask(true)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        if (game.wantsNew) newAsked = true
+        if (againTap) { againTap = false; game.again() }
         if (newAsked) { newAsked = false; game = newGame(); playS = 0f; sentOver = false; held.clear() }
         if (moveAsked) {
             moveAsked = false
@@ -175,7 +178,9 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
             if (kind == TableGame.UP) held.remove(pid)
             game.touch(kind, pid, onPlane(mvp, t[2], t[3]), t[2], t[3], now)
         }
-        if (live) {
+        // two phones keep talking even under a card or after the end (the next match comes from the host)
+        val run = !placing && !lostLong && (if (Duo.now != null) true else live)
+        if (run) {
             acc += dt; var n = 0
             while (acc >= STEP && n < 8) { game.step(STEP, now); acc -= STEP; n++ }
             if (n == 8) acc = 0f
@@ -318,18 +323,51 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
     // ---------------------------------------------------------------- POCO frame (tap-to-place)
     private fun liteFrame(): Boolean {
         Matrix.perspectiveM(proj, 0, 60f, w / h.toFloat(), 0.02f, 200f)
-        // as if the phone is held about 90 cm from the field's middle, looking down at it; the field sits low on the screen
-        Matrix.setLookAtM(viewM, 0, 0f, 0.74f, 0.55f, 0f, 0f, -0.14f, 0f, 1f, 0f)
-        Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
+        // 0.4.0 (founder: on the POCO the field got stuck near or past the navigation buttons): Classic Casino's way.
+        // The field always fits on the screen, between the top buttons and the bottom ones; a tap just lays it there.
+        val key = "$w|$h|$sizeM|${game.id}"
+        if (key != fitKey) { fitKey = key; fitK = fit() }
+        look(fitK)
         val t = tapAt; tapAt = null
-        if (t != null && placing) {
-            onPlane(vp, t[0], t[1])?.let { px = it[0].coerceIn(-1.5f, 1.5f); pz = it[1].coerceIn(-3f, 0.4f) }
-            placing = false; a.onPlaced(); a.diary("placed (tap-to-place) · ${label(sizeM)}")
-        }
+        if (t != null && placing) { placing = false; a.onPlaced(); a.diary("placed (tap-to-place) · fits the screen") }
         faceX = 0f; faceZ = 1f
-        setTable(px, 0f, pz)
+        setTable(0f, 0f, 0f)
         hint(if (placing) H_TAP else H_NONE)
         return true
+    }
+    private var fitKey = ""; private var fitK = 1f
+    /** the pretend phone: above and behind your end of the field, looking down at it; k = how far back */
+    private fun look(k: Float) {
+        val L = sizeM; val up = game.tall / 640f * L
+        Matrix.setLookAtM(viewM, 0, 0f, (0.95f * L + up * 0.4f) * k, 0.85f * L * k, 0f, up * 0.3f, -0.08f * L, 0f, 1f, 0f)
+        Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
+    }
+    /** the nearest view that shows the whole game (plate corners, and its tallest part) inside the safe part of the screen */
+    private fun fit(): Float {
+        faceX = 0f; faceZ = 1f; setTable(0f, 0f, 0f)
+        val s = sizeM / 640f; val m = FloatArray(16); val mm = FloatArray(16)
+        System.arraycopy(tableM, 0, m, 0, 16)
+        Matrix.scaleM(m, 0, s, s, s); Matrix.translateM(m, 0, -180f, 0f, -320f)
+        if (game.tilt != 0f) { Matrix.translateM(m, 0, 0f, 0f, 640f); Matrix.rotateM(m, 0, game.tilt, 1f, 0f, 0f); Matrix.translateM(m, 0, 0f, 0f, -640f) }
+        val p = game.plate
+        val pts = arrayOf(floatArrayOf(p[0] - p[2], 0f, p[1] - p[3]), floatArrayOf(p[0] + p[2], 0f, p[1] - p[3]), floatArrayOf(p[0] - p[2], 0f, p[1] + p[3]), floatArrayOf(p[0] + p[2], 0f, p[1] + p[3]),
+            floatArrayOf(p[0] - p[2], game.tall, p[1] - p[3] - 40f), floatArrayOf(p[0] + p[2], game.tall, p[1] - p[3] - 40f))
+        val left = w * 0.03f; val right = w * 0.97f; val top = 112f * density; val bottom = h - 120f * density
+        var k = 0.5f
+        while (k < 6f) {
+            look(k); Matrix.multiplyMM(mm, 0, vp, 0, m, 0)
+            var ok = true
+            for (q in pts) {
+                v4[0] = q[0]; v4[1] = q[1]; v4[2] = q[2]; v4[3] = 1f
+                Matrix.multiplyMV(r4, 0, mm, 0, v4, 0)
+                if (r4[3] <= 0.01f) { ok = false; break }
+                val x = (r4[0] / r4[3] + 1f) / 2f * w; val y = (1f - r4[1] / r4[3]) / 2f * h
+                if (x < left || x > right || y < top || y > bottom) { ok = false; break }
+            }
+            if (ok) return k
+            k *= 1.04f
+        }
+        return k
     }
 
     /** Where a point on the screen lands on the table top (y = 0 of this matrix's space); null = above the horizon. */
@@ -366,6 +404,7 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         val g = game
         val pr = if (placing || lostLong) null else g.prompt()
         if (pr != sentPrompt) { sentPrompt = pr; a.onPrompt(pr) }
+        if (!g.over && sentOver) { sentOver = false; a.onRestarted() }
         if (g.over && !sentOver) { sentOver = true; a.onOver(g.overTitle(), g.overSub(), g.diaryLine(), g.score, playS, g.won) }
     }
 }

@@ -19,6 +19,8 @@
         </activity>
         <!-- exported so CC can test over adb: am start -n com.metavitae.artar/.ArenaActivity -->
         <activity android:name=".ArenaActivity" android:exported="true" android:screenOrientation="portrait" />
+        <!-- two phones: reads the host's QR code -->
+        <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".LabActivity" android:exported="true" android:screenOrientation="portrait" />
     </application>
 </manifest>

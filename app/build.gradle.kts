@@ -10,8 +10,8 @@ android {
         applicationId = "com.metavitae.artar"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
     // Test-only key (not a release key) kept in the repo so every CI build installs over the last one.
     signingConfigs {
@@ -31,6 +31,9 @@ android {
 tasks.withType<Test> { testLogging { events("passed", "failed"); showStandardStreams = true } }
 
 dependencies {
+    implementation(project(":kithe-link"))
+    // QR codes: the host shows its table, the friend scans it (same library as Classic Casino)
+    implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.ar:core:1.44.0")
     implementation("androidx.activity:activity-ktx:1.9.0")
     implementation("androidx.camera:camera-core:1.3.4")

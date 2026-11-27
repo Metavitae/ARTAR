@@ -54,6 +54,10 @@ class ArenaActivity : ComponentActivity() {
     private var hintCode = Stage.H_NONE
     private var tempMsg: String? = null; private var tempUntil = 0L
 
+    private var duo: DuoLink? = null
+    private val askNearby = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        diary("nearby devices " + if (ok) "allowed" else "refused (room Wi-Fi only)"); duo?.start(); decide(0)
+    }
     private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { removeCard(); camReady() } else { diary("camera refused"); intent.putExtra("noCam", true).putExtra("noAr", true); recreate() }
     }
@@ -69,7 +73,24 @@ class ArenaActivity : ComponentActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Look.VOID) }
         setContentView(root)
         hideBars()
-        decide(0)
+        // two phones (PONGAR): host = shows a QR code, join = came from scanning one
+        val join = intent.getStringExtra("join")
+        Duo.now?.close()
+        Duo.now = when {
+            gameId != "pongar" -> null
+            intent.getBooleanExtra("host", false) -> DuoLink.host(this, Build.MODEL)
+            join != null -> DuoLink.guest(this, join, Build.MODEL)
+            else -> null
+        }
+        duo = Duo.now
+        val d = duo
+        if (d == null) decide(0)
+        else {
+            diary("two phones: " + (if (d.host) "this phone hosts" else "joined a friend's table"))
+            // Wi-Fi Direct (the quickest link between two phones) needs Android's "Nearby devices"; without it the room's Wi-Fi still works
+            val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+            if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) { d.start(); decide(0) } else askNearby.launch(perm)
+        }
     }
 
     /** Google AR on phones that have it (8T); tap-to-place on the others (POCO). It may answer "still checking" at first. */
@@ -138,7 +159,10 @@ class ArenaActivity : ComponentActivity() {
         if (arOn && hasCam() && stage?.resumeAr() == false) arFailed()
     }
     override fun onPause() { super.onPause(); Music.stop(); if (built) { gl?.onPause(); stage?.pauseAr() } }
-    override fun onDestroy() { super.onDestroy(); stage?.closeAr() }
+    override fun onDestroy() {
+        super.onDestroy(); stage?.closeAr()
+        duo?.let { it.close(); if (Duo.now === it) Duo.now = null }
+    }
 
     @Suppress("DEPRECATION")
     private fun hideBars() {
@@ -151,6 +175,7 @@ class ArenaActivity : ComponentActivity() {
     private fun hud() {
         val m = dp(14f)
         root.addView(Look.chip(this, "←") { finish() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.START).apply { setMargins(m, m + dp(10f), m, m) })
+        if (duo?.host == true) root.addView(Look.chip(this, "👥") { friendsCard() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.END).apply { setMargins(m, m + dp(10f), m + dp(58f), m) })
         root.addView(Look.chip(this, "?") { help() }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.END).apply { setMargins(m, m + dp(10f), m, m) })
 
         // the score is not here: each game shows it on its own screen of pixel cubes, on the table
@@ -163,6 +188,7 @@ class ArenaActivity : ComponentActivity() {
         bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sizeLbl = Look.text(this, "", 22f, Look.DIM, digits = true).apply { setPadding(0, 0, dp(14f), 0) }
         bottom.addView(sizeLbl)
+        if (!arOn) sizeLbl.visibility = View.GONE   // the POCO's field always fits the screen: no size to show
         bottom.addView(Look.chip(this, say("Move table", "Mover mesa")) { diary("move table asked"); stage?.moveTable() })
         root.addView(bottom, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28f) })
         showSize(false)
@@ -175,7 +201,7 @@ class ArenaActivity : ComponentActivity() {
         overSub = Look.text(this, "", 14f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(4f), 0, dp(16f)) }
         overBox.addView(overTitle); overBox.addView(overSub)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        row.addView(Look.chip(this, say("Play again", "Otra vez"), strong = true) { overBox.visibility = View.GONE; stage?.newMatch(); Music.play(this, Music.forGame(gameId), true, 0.3f) })
+        row.addView(Look.chip(this, say("Play again", "Otra vez"), strong = true) { overBox.visibility = View.GONE; if (duo?.host == false) { stage?.again(); message(say("Asked your friend for another match", "Le pediste otra partida a tu amigo"), 2500) } else { stage?.newMatch(); Music.play(this, Music.forGame(gameId), true, 0.3f) } })
         row.addView(View(this), LinearLayout.LayoutParams(dp(10f), 1))
         row.addView(Look.chip(this, say("Menu", "Menú")) { finish() })
         overBox.addView(row)
@@ -199,7 +225,7 @@ class ArenaActivity : ComponentActivity() {
         val s = temp ?: when (hintCode) {
             Stage.H_SEARCH -> say("Move the phone slowly over the table", "Mueve el teléfono despacio sobre la mesa")
             Stage.H_AIM -> say("Tap the table to lay the field there.\nTwo fingers change its size.", "Toca la mesa para poner el campo ahí.\nDos dedos cambian su tamaño.")
-            Stage.H_TAP -> say("Tap where the field goes.\nTwo fingers change its size.", "Toca donde va el campo.\nDos dedos cambian su tamaño.")
+            Stage.H_TAP -> say("Point at the table and tap: the field lies there.", "Apunta a la mesa y toca: el campo queda ahí.")
             Stage.H_LOST -> say("Lost the table. Point at it again,\nor tap to put the field here.", "Perdí la mesa. Apunta otra vez,\no toca para poner el campo aquí.")
             else -> prompt
         }
@@ -210,6 +236,8 @@ class ArenaActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- from the table (GL thread)
     fun onHint(code: Int) = runOnUiThread { hintCode = code; showHint() }
+    /** two phones: the host started the next match */
+    fun onRestarted() = runOnUiThread { overBox.visibility = View.GONE; Music.play(this, Music.forGame(gameId), true, 0.3f) }
     fun onPlacing() = runOnUiThread { bottom.visibility = View.VISIBLE }
     fun onPlaced() = runOnUiThread {
         Sfx.play("place")
@@ -241,7 +269,7 @@ class ArenaActivity : ComponentActivity() {
     /** Two fingers anywhere change the field's size, before and after placing; they never move the paddle (Six Suns GP's way). */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val st = stage
-        if (st == null || card != null || overBox.visibility == View.VISIBLE || ev.pointerCount < 2 || (!st.pinchOk && pinch == 0f)) return super.dispatchTouchEvent(ev)
+        if (st == null || !arOn || card != null || overBox.visibility == View.VISIBLE || ev.pointerCount < 2 || (!st.pinchOk && pinch == 0f)) return super.dispatchTouchEvent(ev)
         val d = hypot(ev.getX(1) - ev.getX(0), ev.getY(1) - ev.getY(0))
         when (ev.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> { pinch = d; pinched = true; st.cancelTouches() }
@@ -274,12 +302,16 @@ class ArenaActivity : ComponentActivity() {
     }
 
     // ---------------------------------------------------------------- cards (first run, help)
-    private fun firstHelp() { if (!prefs.getBoolean("help.$gameId", false)) { prefs.edit().putBoolean("help.$gameId", true).apply(); help() } }
+    private fun firstHelp() {
+        if (duo?.host == true) { friendsCard(); return }
+        if (!prefs.getBoolean("help.$gameId", false)) { prefs.edit().putBoolean("help.$gameId", true).apply(); help() }
+    }
 
     private fun help() {
         val place = if (arOn) say("Point the phone at a table, move it slowly, then tap the table: the field lies there.", "Apunta el teléfono a una mesa, muévelo despacio y toca la mesa: el campo queda ahí.")
                     else say("Point the phone at a table and tap where the field goes.", "Apunta el teléfono a una mesa y toca donde va el campo.")
-        showCard(TableGame.name(gameId), words.helpSub, listOf(place, say("Two fingers make the field bigger or smaller.", "Dos dedos hacen el campo más grande o más chico.")) + words.helpSteps +
+        showCard(TableGame.name(gameId), if (duo != null) say("1970s · you against your friend · first to 11", "Años 70 · tú contra tu amigo · gana quien llega a 11") else words.helpSub,
+            listOfNotNull(place, if (arOn) say("Two fingers make the field bigger or smaller.", "Dos dedos hacen el campo más grande o más chico.") else null) + words.helpSteps +
             say("\"Move table\" lays the field somewhere else.", "\"Mover mesa\" pone el campo en otro lugar."),
             say("Got it", "Entendido")) { removeCard() }
     }
@@ -312,6 +344,36 @@ class ArenaActivity : ComponentActivity() {
         root.addView(dim, FrameLayout.LayoutParams(-1, -1))
         card = dim; stage?.paused = true
         if (::gust.isInitialized) blowIn(p)
+    }
+
+    /** two phones, the host: its QR code (the only way in) and who has joined */
+    private fun friendsCard() {
+        val d = duo ?: return
+        removeCard()
+        val dim = FrameLayout(this).apply { setBackgroundColor(0xCC04050D.toInt()); isClickable = true }
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = Look.box(this@ArenaActivity, Look.PANEL, Look.LINE, 3f)
+            setPadding(dp(22f), dp(20f), dp(22f), dp(20f))
+        }
+        p.addView(Look.text(this, say("PLAY A FRIEND", "JUEGA CON UN AMIGO"), 30f, Look.INK, digits = true))
+        p.addView(android.widget.ImageView(this).apply { setImageBitmap(DuoLink.qrBitmap(d.qrText(), 600)); setPadding(dp(8f), dp(8f), dp(8f), dp(8f)); background = Look.box(this@ArenaActivity, Look.INK, Look.LINE, 3f) },
+            LinearLayout.LayoutParams(dp(220f), dp(220f)).apply { topMargin = dp(10f) })
+        p.addView(Look.text(this, say("On your friend's phone: ARTAR.io → PONGAR → Join a friend → scan this.\nSame Wi-Fi, close by. Lay both fields on the same table, at opposite ends.",
+            "En el teléfono de tu amigo: ARTAR.io → PONGAR → Unirse a un amigo → escanea esto.\nMisma Wi-Fi, cerca. Pongan los dos campos en la misma mesa, en lados opuestos."), 13f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(12f), 0, dp(6f)) })
+        val who = Look.text(this, "", 15f, Look.CYAN).apply { gravity = Gravity.CENTER; setPadding(0, dp(6f), 0, dp(12f)) }
+        p.addView(who)
+        p.addView(Look.chip(this, say("Back to the table", "Volver a la mesa"), strong = true) { removeCard() }, LinearLayout.LayoutParams(-1, -2))
+        dim.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = dp(24f); rightMargin = dp(24f) })
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        card = dim
+        if (::gust.isInitialized) blowIn(p)
+        // says who joined; closes by itself a moment after the friend's phone is heard
+        val tick = object : Runnable { override fun run() {
+            if (card !== dim) return
+            if (d.heard()) { who.text = say("Joined: ", "Se unió: ") + d.friendName.ifEmpty { say("your friend", "tu amigo") }; ui.postDelayed({ if (card === dim) removeCard() }, 1500) }
+            else { who.text = say("Nobody has joined yet", "Aún no se une nadie"); ui.postDelayed(this, 400) }
+        } }
+        tick.run()
     }
 
     private fun removeCard() { card?.let { root.removeView(it) }; card = null; stage?.paused = false }
