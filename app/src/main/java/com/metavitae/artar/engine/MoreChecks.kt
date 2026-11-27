@@ -20,7 +20,8 @@ object BreakarChecks {
     }
     fun nextLevel(): Result {
         val g = Breakar(4); for (b in g.bricks) b.hp = 0
-        g.bricks[0].hp = 1; g.launch()
+        // the last brick sits low in the middle, where the ball goes
+        g.bricks.first { it.row == Breakar.ROWS - 1 && it.x == 3 * Breakar.BW }.hp = 1; g.launch()
         var t = 0f; while (g.level == 1 && t < 120f && !g.over) { g.setPad(g.balls.firstOrNull()?.x ?: 180f); if (g.stuck) g.launch(); g.step(1f / 60f); t += 1f / 60f }
         return Result("Next level", g.level == 2 && g.bricksLeft() > 0, "wall cleared: level ${g.level} with ${g.bricksLeft()} new bricks")
     }
