@@ -10,6 +10,8 @@ import android.os.Looper
  * Music (founder, Nov 27, pick C): real recorded instruments (CC0 VSCO-2-CE / FreePats samples, the same set as
  * The Sound Portrait) on Home and the score screens; original 8-bit chip loops while you play. Made by CC from
  * those samples and from square/triangle/noise waves; nothing from any old game. One player at a time.
+ * 0.3.1 (founder: "sad", TETRAR "repetitive and annoying", PINGBAR closest): all major keys, 4-part songs of 32 bars
+ * (about a minute each) whose tune comes back with new notes, a soft triangle lead for TETRAR.
  */
 object Music {
     private var mp: MediaPlayer? = null
