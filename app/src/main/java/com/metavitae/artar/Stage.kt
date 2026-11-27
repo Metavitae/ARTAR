@@ -29,14 +29,14 @@ import kotlin.math.sqrt
  * Two fingers change the size before and after placing (Six Suns GP's way). Runs on the GL thread; the screen talks to
  * it only through the @Volatile fields below.
  */
-class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, private val gameId: String, @Volatile var best: Int) : GLSurfaceView.Renderer, Screen {
+class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, private val gameId: String, @Volatile var best: Int) : GLSurfaceView.Renderer, Screen, android.hardware.SensorEventListener {
     companion object {
         /** Field length in metres (the long side, from you to the machine). */
         const val MIN_M = 0.3f
         const val MAX_M = 20f
         fun round(m: Float): Float = if (m < 3f) (m * 20).roundToInt() / 20f else if (m < 10f) (m * 2).roundToInt() / 2f else m.roundToInt().toFloat()
         fun label(m: Float): String = if (m < 1f) "${(m * 100).roundToInt()} cm" else if (m < 10f) String.format(Locale.US, "%.1f m", m) else String.format(Locale.US, "%.0f m", m)
-        const val H_NONE = 0; const val H_SEARCH = 1; const val H_AIM = 2; const val H_TAP = 3; const val H_LOST = 4
+        const val H_NONE = 0; const val H_SEARCH = 1; const val H_AIM = 2; const val H_TAP = 3; const val H_LOST = 4; const val H_PLAIN = 5
     }
 
     @Volatile var sizeM = size.coerceIn(MIN_M, MAX_M)
@@ -235,7 +235,8 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
                 lostWhy = "camera ${cam.trackingState}" + (if (!tracking) " (${cam.trackingFailureReason})" else "") + ", anchor ${an?.trackingState ?: "none"}"
             }
             if (!lostLong && now - lostSince > 2500) { lostLong = true; a.diary("Google AR: lost the table: $lostWhy") }
-            if (lostLong) hint(H_LOST)
+            // Nov 27 on the 8T: lost 33 s on a plain table (INSUFFICIENT_FEATURES): say what helps
+            if (lostLong) hint(if (lostWhy.contains("INSUFFICIENT_FEATURES")) H_PLAIN else H_LOST)
             // the anchor is gone but the camera sees again: put the field back where it was last seen
             val c = lastCenter
             if (anchor == null && c != null && tracking && now - lastFind > 400) {
@@ -329,13 +330,45 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         if (key != fitKey) { fitKey = key; fitK = fit() }
         look(fitK)
         val t = tapAt; tapAt = null
-        if (t != null && placing) { placing = false; a.onPlaced(); a.diary("placed (tap-to-place) · fits the screen") }
+        val now = rotNow
+        // while placing, the field follows the phone; the tap pins it to how the phone is held right then
+        if (placing && now != null) { System.arraycopy(now, 0, rotRef, 0, 16); haveRef = true }
+        if (t != null && placing) { placing = false; a.onPlaced(); a.diary("placed (tap-to-place) · fits the screen" + if (now != null) " · held by the motion sensor" else " · no motion sensor") }
+        if (!placing && haveRef && now != null) hold(now)
         faceX = 0f; faceZ = 1f
         setTable(0f, 0f, 0f)
         hint(if (placing) H_TAP else H_NONE)
         return true
     }
     private var fitKey = ""; private var fitK = 1f
+
+    // ---------------------------------------------------------------- POCO: the motion sensor holds the field (founder, Nov 27, route 1)
+    // Rumble's way on the POCO: turning or tilting the phone turns the pretend view the other way, so the field seems
+    // to stay on the table. Sliding the phone is not felt (no camera tracking), so the field slides with it.
+    @Volatile private var rotNow: FloatArray? = null
+    private val rotRef = FloatArray(16); private var haveRef = false
+    private val dRot = FloatArray(16); private val refCol = FloatArray(16); private val held2 = FloatArray(16)
+    fun resumeSensor() {
+        if (arOn) return
+        val sm = a.getSystemService(android.hardware.SensorManager::class.java) ?: return
+        val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR) ?: return
+        sm.registerListener(this, s, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+    }
+    fun pauseSensor() { runCatching { a.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(this) } }
+    override fun onAccuracyChanged(s: android.hardware.Sensor?, acc: Int) {}
+    override fun onSensorChanged(e: android.hardware.SensorEvent) {
+        val m = FloatArray(16)
+        runCatching { android.hardware.SensorManager.getRotationMatrixFromVector(m, e.values) }.onSuccess { rotNow = m }
+    }
+    /** the view now = (how the phone turned since the tap) applied to the view at the tap. Sensor matrices are row-major:
+     *  read as GL's column-major they are already transposed, which is what the turn needs (R_now^T x R_ref). */
+    private fun hold(now: FloatArray) {
+        Matrix.transposeM(refCol, 0, rotRef, 0)
+        Matrix.multiplyMM(dRot, 0, now, 0, refCol, 0)
+        Matrix.multiplyMM(held2, 0, dRot, 0, viewM, 0)
+        System.arraycopy(held2, 0, viewM, 0, 16)
+        Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
+    }
     /** the pretend phone: above and behind your end of the field, looking down at it; k = how far back */
     private fun look(k: Float) {
         val L = sizeM; val up = game.tall / 640f * L

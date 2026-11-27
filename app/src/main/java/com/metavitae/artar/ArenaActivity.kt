@@ -84,6 +84,7 @@ class ArenaActivity : ComponentActivity() {
         }
         duo = Duo.now
         val d = duo
+        d?.onNote = { line -> runOnUiThread { diary(line) } }
         if (d == null) decide(0)
         else {
             diary("two phones: " + (if (d.host) "this phone hosts" else "joined a friend's table"))
@@ -119,6 +120,7 @@ class ArenaActivity : ComponentActivity() {
         root.addView(gl, FrameLayout.LayoutParams(-1, -1))
         hud()
         built = true
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) st.resumeSensor()
         Music.play(this, Music.forGame(gameId), true, 0.3f)
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) gl?.onResume()
         when {
@@ -154,11 +156,12 @@ class ArenaActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume(); hideBars()
         if (!built) return
+        stage?.resumeSensor()
         if (overBox.visibility != View.VISIBLE) Music.play(this, Music.forGame(gameId), true, 0.3f)
         gl?.onResume()
         if (arOn && hasCam() && stage?.resumeAr() == false) arFailed()
     }
-    override fun onPause() { super.onPause(); Music.stop(); if (built) { gl?.onPause(); stage?.pauseAr() } }
+    override fun onPause() { super.onPause(); Music.stop(); stage?.pauseSensor(); if (built) { gl?.onPause(); stage?.pauseAr() } }
     override fun onDestroy() {
         super.onDestroy(); stage?.closeAr()
         duo?.let { it.close(); if (Duo.now === it) Duo.now = null }
@@ -226,6 +229,7 @@ class ArenaActivity : ComponentActivity() {
             Stage.H_SEARCH -> say("Move the phone slowly over the table", "Mueve el teléfono despacio sobre la mesa")
             Stage.H_AIM -> say("Tap the table to lay the field there.\nTwo fingers change its size.", "Toca la mesa para poner el campo ahí.\nDos dedos cambian su tamaño.")
             Stage.H_TAP -> say("Point at the table and tap: the field lies there.", "Apunta a la mesa y toca: el campo queda ahí.")
+            Stage.H_PLAIN -> say("The table is too plain for the camera.\nPut a napkin, a coaster or a phone near the field,\nor tap to put the field here.", "La mesa es muy lisa para la cámara.\nPon una servilleta, un posavasos o un teléfono cerca del campo,\no toca para poner el campo aquí.")
             Stage.H_LOST -> say("Lost the table. Point at it again,\nor tap to put the field here.", "Perdí la mesa. Apunta otra vez,\no toca para poner el campo aquí.")
             else -> prompt
         }

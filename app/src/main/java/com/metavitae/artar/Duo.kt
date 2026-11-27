@@ -30,6 +30,9 @@ class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int
     @Volatile var friendName = ""
     /** host: the friend asked for another match */
     @Volatile var againAsked = false
+    /** a line for the diary: the friend's phone joined, changed link, or was lost */
+    @Volatile var onNote: ((String) -> Unit)? = null
+    private var noted = false
     /** friend: the host's newest picture of the match (see [sendState]) */
     @Volatile var state: FloatArray? = null
     /** friend: what just happened at the host (sounds, sparks), in order */
@@ -41,8 +44,15 @@ class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int
     private val link = KitheLink(ctx, if (host) Role.HOST else Role.GUEST, name.take(14).ifEmpty { "Player" },
         setOf(LinkKind.VENUE_WIFI, LinkKind.WIFI_DIRECT), LinkKind.DEFAULT_ORDER,
         object : KitheLink.Listener {
-            override fun onMessage(from: Long, via: LinkKind, payload: ByteArray) { if (!closed) read(from, String(payload, Charsets.US_ASCII)) }
-            override fun onPeerVia(peer: Long, name: String, old: LinkKind?, new: LinkKind?) { if (new != null) friendName = name }
+            override fun onMessage(from: Long, via: LinkKind, payload: ByteArray) {
+                if (closed) return
+                read(from, String(payload, Charsets.US_ASCII))
+                if (!noted && heardAt != 0L) { noted = true; onNote?.invoke("two phones: the match is linked (" + via.title + ")") }
+            }
+            override fun onPeerVia(peer: Long, name: String, old: LinkKind?, new: LinkKind?) {
+                if (new != null) friendName = name
+                onNote?.invoke("friend's phone (" + name + "): " + (old?.title ?: "-") + " -> " + (new?.title ?: "lost"))
+            }
         }, joinRoom = room, seal = Seal(key))
 
     fun heard(): Boolean = heardAt != 0L && SystemClock.elapsedRealtime() - heardAt < 2500
