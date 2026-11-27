@@ -28,6 +28,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
+tasks.withType<Test> { testLogging { events("passed", "failed"); showStandardStreams = true } }
+
 dependencies {
     implementation("com.google.ar:core:1.44.0")
     implementation("androidx.activity:activity-ktx:1.9.0")

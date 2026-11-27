@@ -25,26 +25,26 @@ object Checks {
     }
 
     fun walls(): Result {
-        val g = Pongar(1); g.bx = 20f; g.by = 320f; g.vx = -300f; g.vy = 20f
+        val g = Pongar(1); g.wait = 0f; g.bx = 20f; g.by = 320f; g.vx = -300f; g.vy = 20f
         run(g, 1.0f, machine = false)
         return Result("Side walls", g.vx > 0 && g.bx > 0, "ball heading left bounced back, vx = ${g.vx.toInt()}")
     }
 
     fun paddleHit(): Result {
-        val g = Pongar(2); g.setYou(180f); g.bx = 180f; g.by = 560f; g.vx = 0f; g.vy = 300f
+        val g = Pongar(2); g.wait = 0f; g.setYou(180f); g.bx = 180f; g.by = 560f; g.vx = 0f; g.vy = 300f
         run(g, 0.4f, machine = false)
         val ok = g.vy < 0 && abs(g.speed() - 300f * Pongar.SPEEDUP) < 1f && g.rally == 1
         return Result("Your paddle", ok, "ball sent back at ${g.speed().toInt()} (300 x 1.06 = 318)")
     }
 
     fun speedCap(): Result {
-        val g = Pongar(3); g.setYou(180f); g.bx = 180f; g.by = 590f; g.vx = 0f; g.vy = 715f
+        val g = Pongar(3); g.wait = 0f; g.setYou(180f); g.bx = 180f; g.by = 590f; g.vx = 0f; g.vy = 715f
         run(g, 0.05f, machine = false)
         return Result("Top speed", g.vy < 0 && g.speed() <= Pongar.MAX_SPEED + 0.1f, "fast ball stays at or under 720: ${g.speed().toInt()}")
     }
 
     fun missScores(): Result {
-        val g = Pongar(4); g.setYou(20f); g.bx = 300f; g.by = 600f; g.vx = 0f; g.vy = 300f
+        val g = Pongar(4); g.wait = 0f; g.setYou(20f); g.bx = 300f; g.by = 600f; g.vx = 0f; g.vy = 300f
         run(g, 0.5f, machine = false)
         return Result("Missed ball", g.cpu == 1 && g.you == 0, "the machine gets the point: you ${g.you}, machine ${g.cpu}")
     }

@@ -28,7 +28,7 @@ class Pongar(seed: Long = System.nanoTime()) {
     var cpuX = FW / 2; private set
     var bx = FW / 2; var by = FH / 2; var vx = 0f; var vy = 0f
     /** Seconds before the ball moves after a serve (it blinks meanwhile). */
-    var wait = 1f; private set
+    var wait = 1f
     var you = 0; private set
     var cpu = 0; private set
     var over = false; private set
