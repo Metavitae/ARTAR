@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- themed (one-colour) home icon: the bounce A only -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62">
+        <path android:pathData="M110,400 L256,96 L402,400" android:strokeColor="#FFFFFF" android:strokeWidth="30" android:strokeLineCap="square" android:strokeLineJoin="miter" />
+        <path android:fillColor="#FFFFFF" android:pathData="M186,268h140v34h-140z M384,382h38v38h-38z" />
+    </group>
+</vector>

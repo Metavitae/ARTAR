@@ -10,8 +10,8 @@ android {
         applicationId = "com.metavitae.artar"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.5.0"
+        versionCode = 9
+        versionName = "0.5.1"
     }
     // Test-only key (not a release key) kept in the repo so every CI build installs over the last one.
     signingConfigs {

@@ -1,8 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ARTAR.io icon: two paddles and a square ball, original -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#3FF4FF" android:fillAlpha="0.25" android:pathData="M36,34h24v8h-24z M48,66h24v8h-24z" />
-    <path android:fillColor="#F4F7FF" android:pathData="M38,36h20v4h-20z M50,68h20v4h-20z M51,51h6v6h-6z" />
-    <path android:fillColor="#F4F7FF" android:fillAlpha="0.35" android:pathData="M34,53.5h4v1h-4z M42,53.5h4v1h-4z M62,53.5h4v1h-4z M70,53.5h4v1h-4z" />
+<!-- ARTAR.io home-screen icon: the still "bounce A" (logo A, Chat's Art/Source SVG) inside the adaptive-icon safe zone.
+     Android home icons do not move; the moving striped picture is the start-up screen's. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62">
+        <!-- soft glow under the A (vector icons have no blur, so a wide faint stroke stands in) -->
+        <path android:pathData="M110,400 L256,96 L402,400" android:strokeColor="#3FF4FF" android:strokeAlpha="0.18"
+            android:strokeWidth="70" android:strokeLineCap="square" android:strokeLineJoin="miter" />
+        <path android:pathData="M110,400 L256,96 L402,400" android:strokeWidth="30" android:strokeLineCap="square" android:strokeLineJoin="miter">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="110" android:startY="400" android:endX="402" android:endY="160">
+                    <item android:offset="0" android:color="#203FF4FF" />
+                    <item android:offset="0.55" android:color="#B03FF4FF" />
+                    <item android:offset="1" android:color="#FF3FF4FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- the paddle as the A's crossbar -->
+        <path android:fillColor="#F4F7FF" android:fillAlpha="0.25" android:pathData="M178,260h156v50h-156z" />
+        <path android:fillColor="#F4F7FF" android:pathData="M190,268h132a4,4 0 0 1 4,4v26a4,4 0 0 1 -4,4h-132a4,4 0 0 1 -4,-4v-26a4,4 0 0 1 4,-4z" />
+        <!-- the ball -->
+        <path android:fillColor="#FF9330" android:fillAlpha="0.3" android:pathData="M372,370h62v62h-62z" />
+        <path android:fillColor="#FF9330" android:pathData="M384,382h38v38h-38z" />
+    </group>
 </vector>

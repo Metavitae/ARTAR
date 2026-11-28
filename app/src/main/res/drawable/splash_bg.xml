@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- older Android (before 12): the still striped A on the void colour while the app starts -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/icon_bg" />
+    <item android:width="240dp" android:height="240dp" android:gravity="center" android:drawable="@drawable/splash_still" />
+</layer-list>
