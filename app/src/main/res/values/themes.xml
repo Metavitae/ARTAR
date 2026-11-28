@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- the opening's theme: still A on the void while the app starts -->
+    <!-- the opening's theme: plain void while the app starts (founder, Nov 28: no icon before the opening) -->
     <style name="Artar.Launch" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <item name="android:windowBackground">@drawable/splash_bg</item>
+        <item name="android:windowBackground">@color/icon_bg</item>
     </style>
 </resources>

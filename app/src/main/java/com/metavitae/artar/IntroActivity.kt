@@ -38,17 +38,6 @@ class IntroActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val born = android.os.SystemClock.uptimeMillis()
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            // Android 12+: the start-up screen's striped A plays one full rally (6 x 120 ms) before anything else
-            val content = findViewById<View>(android.R.id.content)
-            content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if (android.os.SystemClock.uptimeMillis() - born < 720) return false
-                    content.viewTreeObserver.removeOnPreDrawListener(this); return true
-                }
-            })
-        }
         val calm = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         if (!isOn(this) || calm) { home(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
