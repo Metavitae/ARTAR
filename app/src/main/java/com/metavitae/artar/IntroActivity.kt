@@ -48,21 +48,41 @@ class IntroActivity : Activity() {
         w.settings.javaScriptEnabled = true
         w.settings.allowFileAccess = true
         w.addJavascriptInterface(object {
-            @JavascriptInterface fun started() { ui.post { music() } }
+            @JavascriptInterface fun started() { ui.post { note("picture started"); go = true; music() } }
             @JavascriptInterface fun done() { ui.post { home() } }
             @JavascriptInterface fun skip() { ui.post { fadeHome() } }
         }, "Android")
         setContentView(w); web = w
+        // 0.5.3 (founder: the first open was silent, the second had sound): the tune is loaded before the picture
+        // starts, and if the page's "started" never arrives it starts anyway; every step goes in the diary
+        prepare()
         w.loadUrl("file:///android_asset/intro/intro.html")
+        ui.postDelayed({ if (mp != null && !go) { note("page start not heard in 2.5 s: tune started anyway"); go = true; music() } }, 2500)
         ui.postDelayed({ home() }, 26_000)   // never stuck on the opening
     }
 
-    private fun music() {
-        if (finished || mp != null) return
+    private var go = false
+    private var ready = false
+    private fun note(s: String) = Diary.write(this, "opening", s)
+    private fun prepare() {
         val quiet = !Music.isOn(this) || getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL
-        if (quiet) return
-        mp = runCatching { MediaPlayer.create(this, R.raw.intro_band, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(), 0) }.getOrNull()
-        mp?.setVolume(0.9f, 0.9f); runCatching { mp?.start() }
+        if (quiet) { note("${BuildConfig.VERSION_NAME}: silent (music off or phone on silent)"); return }
+        val p = MediaPlayer()
+        runCatching {
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            resources.openRawResourceFd(R.raw.intro_band).use { fd -> p.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length) }
+            p.setVolume(0.9f, 0.9f)
+            p.setOnPreparedListener { ready = true; note("tune ready"); music() }
+            p.setOnErrorListener { _, what, extra -> note("tune error $what/$extra"); true }
+            p.prepareAsync()
+            mp = p
+        }.onFailure { note("tune could not load: ${it.javaClass.simpleName}"); runCatching { p.release() } }
+    }
+    /** starts the tune once it is loaded AND the picture has started */
+    private fun music() {
+        val p = mp ?: return
+        if (finished || !ready || !go || runCatching { p.isPlaying }.getOrDefault(true)) return
+        runCatching { p.start(); note("tune playing") }.onFailure { note("tune would not start: ${it.javaClass.simpleName}") }
     }
 
     /** a tap: picture and sound fade out in 0.3 s */
@@ -87,7 +107,7 @@ class IntroActivity : Activity() {
     @Deprecated("Back skips the opening")
     @Suppress("DEPRECATION")
     override fun onBackPressed() = fadeHome()
-    override fun onPause() { super.onPause(); if (!isFinishing) mp?.pause() }
-    override fun onResume() { super.onResume(); if (!finished) mp?.start() }
+    override fun onPause() { super.onPause(); if (!isFinishing) runCatching { if (mp?.isPlaying == true) mp?.pause() } }
+    override fun onResume() { super.onResume(); if (!finished && ready && go) runCatching { mp?.start() } }
     override fun onDestroy() { super.onDestroy(); mp?.release(); mp = null; web?.destroy() }
 }
