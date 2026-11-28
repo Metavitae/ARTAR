@@ -37,7 +37,8 @@ class HomeActivity : ComponentActivity() {
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(20f), dp(48f), dp(20f), dp(28f)) }
         col.addView(Look.text(this, "KITHE · NL SERIES · " + BuildConfig.VERSION_NAME, 11f, Look.DIM).apply { letterSpacing = 0.24f; gravity = Gravity.CENTER })
-        val title = SpannableString("ARTAR.io").apply { setSpan(ForegroundColorSpan(Look.CYAN), 5, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        // founder, Nov 28: ART + AR: the last AR in cyan, so the name reads "art in AR" (.io quiet)
+        val title = SpannableString("ARTAR.io").apply { setSpan(ForegroundColorSpan(Look.CYAN), 3, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); setSpan(ForegroundColorSpan(Look.DIM), 5, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         col.addView(Look.text(this, title, 52f).apply { gravity = Gravity.CENTER; letterSpacing = 0.04f; setPadding(0, dp(6f), 0, dp(22f)) })
 
         val tiles = listOf(
