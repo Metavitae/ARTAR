@@ -386,6 +386,12 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
     }
 
+    /** the pretend phone: above and behind your end of the field, looking down at it; k = how far back */
+    private fun look(k: Float) {
+        val L = sizeM; val up = game.tall / 640f * L
+        Matrix.setLookAtM(viewM, 0, 0f, (0.95f * L + up * 0.4f) * k, 0.85f * L * k, 0f, up * 0.3f, -0.08f * L, 0f, 1f, 0f)
+        Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
+    }
     /** the nearest view that shows the whole game (plate corners, and its tallest part) inside the safe part of the screen */
     private fun fit(): Float {
         faceX = 0f; faceZ = 1f; setTable(0f, 0f, 0f)
