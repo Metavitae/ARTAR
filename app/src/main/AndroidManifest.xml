@@ -24,5 +24,13 @@
         <!-- two phones: reads the host's QR code -->
         <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".LabActivity" android:exported="true" android:screenOrientation="portrait" />
+        <!-- the moving icon: a home-screen widget, because Android app icons cannot move (founder, route A) -->
+        <receiver android:name=".ArtarWidget" android:exported="false" android:label="ARTAR.io">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_artar_info" />
+        </receiver>
     </application>
 </manifest>
