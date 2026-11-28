@@ -41,10 +41,10 @@ class HomeActivity : ComponentActivity() {
         col.addView(Look.text(this, title, 52f).apply { gravity = Gravity.CENTER; letterSpacing = 0.04f; setPadding(0, dp(6f), 0, dp(22f)) })
 
         val tiles = listOf(
-            tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) { pongarCard() },
-            tile(Glyph.BRICKS, "BLOCK BREAKAR", Look.MAGENTA, say("1980s. Break the wall, keep the ball alive.", "Años 80. Rompe el muro, no dejes caer la pelota."), true) { play("breakar") },
-            tile(Glyph.STACK, "TETRAR", Look.CYAN, say("Falling shapes. Fill a row to clear it.", "Figuras que caen. Llena una fila para borrarla."), true) { play("tetrar") },
-            tile(Glyph.PIN, "PINGBAR", Look.AMBER, say("Pinball with two floors on the bar table.", "Pinball de dos pisos sobre la mesa del bar."), true) { play("pingbar") })
+            tile(Glyph.PADDLE, "PONGAR", Look.INK, say("1970s. Two paddles, one square ball. First to 11.", "Años 70. Dos paletas, una pelota cuadrada. Gana quien llega a 11."), true) { choose("pongar") },
+            tile(Glyph.BRICKS, "BLOCK BREAKAR", Look.MAGENTA, say("1980s. Break the wall, keep the ball alive.", "Años 80. Rompe el muro, no dejes caer la pelota."), true) { choose("breakar") },
+            tile(Glyph.STACK, "TETRAR", Look.CYAN, say("Falling shapes. Fill a row to clear it.", "Figuras que caen. Llena una fila para borrarla."), true) { choose("tetrar") },
+            tile(Glyph.PIN, "PINGBAR", Look.AMBER, say("Pinball with two floors on the bar table.", "Pinball de dos pisos sobre la mesa del bar."), true) { choose("pingbar") })
         tiles.forEach { col.addView(it) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14f), 0, 0) }
@@ -57,7 +57,14 @@ class HomeActivity : ComponentActivity() {
             if (Music.isOn(this)) Music.play(this, R.raw.music_home, true, 0.55f)
         }
         row.addView(mus)
+        lateinit var opn: TextView
+        fun opnWord() = if (IntroActivity.isOn(this)) say("Opening on", "Intro sí") else say("Opening off", "Intro no")
+        opn = Look.chip(this, opnWord()) { IntroActivity.setOn(this, !IntroActivity.isOn(this)); opn.text = opnWord().uppercase(java.util.Locale.ROOT) }
         col.addView(row)
+        // the opening's switch on its own line (three chips side by side do not fit a narrow phone)
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(10f), 0, 0) }
+        row2.addView(opn)
+        col.addView(row2)
         col.addView(Look.text(this, say("Fun points only. Nothing to buy, nothing to win.", "Solo puntos por diversión. Nada que comprar, nada que ganar."), 12f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) })
         scroll.addView(col, FrameLayout.LayoutParams(-1, -2))
         val root = FrameLayout(this); root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -77,20 +84,22 @@ class HomeActivity : ComponentActivity() {
     private var card: View? = null
     private lateinit var homeRoot: FrameLayout
     private lateinit var homeGust: Gust
-    private fun pongarCard() {
+    private fun choose(id: String) {
         val root = homeRoot
         val dim = FrameLayout(this).apply { setBackgroundColor(0xCC04050D.toInt()); isClickable = true; setOnClickListener { close() } }
         val p = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = Look.box(this@HomeActivity, Look.PANEL, Look.LINE, 3f); isClickable = true
             setPadding(dp(22f), dp(20f), dp(22f), dp(20f))
         }
-        p.addView(Look.text(this, "PONGAR", 34f, Look.INK, digits = true))
+        p.addView(Look.text(this, TableGame.name(id), 34f, Look.INK, digits = true))
         p.addView(Look.text(this, say("Who do you play?", "¿Contra quién juegas?"), 13f, Look.DIM).apply { setPadding(0, 0, 0, dp(14f)) })
         fun opt(label: String, strong: Boolean, go: () -> Unit) = p.addView(Look.chip(this, label, strong) { close(); go() }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
-        opt(say("Against the machine", "Contra la máquina"), true) { play("pongar") }
-        opt(say("Host: play a friend", "Anfitrión: juega con un amigo"), false) { startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", "pongar").putExtra("host", true)) }
+        opt(if (id == "pongar") say("Against the machine", "Contra la máquina") else say("Play alone", "Jugar solo"), true) { play(id) }
+        opt(say("Host: play a friend", "Anfitrión: juega con un amigo"), false) { startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", id).putExtra("host", true)) }
         opt(say("Join a friend (scan their code)", "Unirse a un amigo (escanea su código)"), false) { startActivity(Intent(this, ScanActivity::class.java)) }
-        p.addView(Look.text(this, say("Two phones: same Wi-Fi, close by. Each lays its field on the same table, at opposite ends.", "Dos teléfonos: misma Wi-Fi, cerca. Cada uno pone su campo en la misma mesa, en lados opuestos."), 12f, Look.DIM).apply { setLineSpacing(0f, 1.2f) })
+        p.addView(Look.text(this, when (id) { "pongar" -> say("Two phones: same Wi-Fi, close by. Each lays its field on the same table, at opposite ends.", "Dos teléfonos: misma Wi-Fi, cerca. Cada uno pone su campo en la misma mesa, en lados opuestos.")
+            "pingbar" -> say("Two phones: same Wi-Fi, close by. Taking turns, one ball each; the other phone watches the table.", "Dos teléfonos: misma Wi-Fi, cerca. Por turnos, una pelota cada uno; el otro teléfono mira la mesa.")
+            else -> say("Two phones: same Wi-Fi, close by. A race: you see your friend's field beside yours.", "Dos teléfonos: misma Wi-Fi, cerca. Una carrera: ves el campo de tu amigo junto al tuyo.") }, 12f, Look.DIM).apply { setLineSpacing(0f, 1.2f) })
         dim.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = dp(24f); rightMargin = dp(24f) })
         root.addView(dim, FrameLayout.LayoutParams(-1, -1))
         card = dim

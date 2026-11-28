@@ -88,10 +88,11 @@ class ScanActivity : ComponentActivity() {
 
     private fun found(text: String) {
         if (done) return
-        if (!DuoLink.isOurs(text)) { Toast.makeText(this, say("That is not an ARTAR.io table", "Ese no es una mesa de ARTAR.io"), Toast.LENGTH_SHORT).show(); return }
+        val game = DuoLink.gameOf(text)
+        if (game == null) { Toast.makeText(this, say("That is not an ARTAR.io table", "Ese no es una mesa de ARTAR.io"), Toast.LENGTH_SHORT).show(); return }
         done = true
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-        startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", "pongar").putExtra("join", text))
+        startActivity(Intent(this, ArenaActivity::class.java).putExtra("game", game).putExtra("join", text))
         finish()
     }
 

@@ -6,7 +6,8 @@ import kotlin.math.abs
 object Checks {
     data class Result(val name: String, val ok: Boolean, val detail: String)
 
-    fun all(): List<Result> = pongar() + breakar() + tetrar() + pingbar()
+    fun all(): List<Result> = pongar() + breakar() + tetrar() + pingbar() + twoPhones()
+    fun twoPhones() = safe("TWO PHONES", listOf(TwoPhoneChecks::breakarCopy, TwoPhoneChecks::tetrarSameSeed, TwoPhoneChecks::tetrarCopy, TwoPhoneChecks::pingbarCopy))
     fun pongar() = safe("PONGAR", listOf(::serve, ::walls, ::paddleHit, ::speedCap, ::missScores, ::matchEnds, ::fullMatch, ::staysInside))
     fun breakar() = safe("BLOCK BREAKAR", listOf(BreakarChecks::launch, BreakarChecks::breaks, BreakarChecks::lives, BreakarChecks::nextLevel, BreakarChecks::capsule))
     fun tetrar() = safe("TETRAR", listOf(TetrarChecks::lookRules, TetrarChecks::dropLocks, TetrarChecks::rowClears, TetrarChecks::turns, TetrarChecks::stackedOut))

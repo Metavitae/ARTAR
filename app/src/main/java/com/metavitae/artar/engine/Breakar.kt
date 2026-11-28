@@ -57,6 +57,24 @@ class Breakar(seed: Long = System.nanoTime()) {
     fun setPad(x: Float) { padX = x.coerceIn(padW / 2, FW - padW / 2) }
     fun bricksLeft() = bricks.count { it.hp > 0 }
 
+    /** Two phones: everything the friend's phone needs to draw this field (a short line of text). */
+    fun save(): String = buildString {
+        append(level).append(',').append(score).append(',').append(lives).append(',').append(if (over) 1 else 0).append(',').append(if (stuck) 1 else 0)
+        append(',').append(padX.toInt()).append(',').append(padW.toInt()).append(';')
+        for (k in bricks) append(k.hp); append(';')
+        balls.take(4).joinTo(this, " ") { "${it.x.toInt()} ${it.y.toInt()}" }; append(';')
+        caps.take(4).joinTo(this, " ") { "${it.x.toInt()} ${it.y.toInt()} ${it.kind}" }
+    }
+    fun load(s: String) {
+        val p = s.split(';'); if (p.size < 4) return
+        val a = p[0].split(',').map { it.toIntOrNull() ?: 0 }; if (a.size < 7) return
+        if (a[0] != level || bricks.isEmpty()) { level = a[0]; build() }
+        score = a[1]; lives = a[2]; over = a[3] == 1; stuck = a[4] == 1; padX = a[5].toFloat(); padW = a[6].toFloat()
+        for ((i, k) in bricks.withIndex()) k.hp = p[1].getOrNull(i)?.digitToIntOrNull() ?: 0
+        balls.clear(); p[2].split(' ').filter { it.isNotEmpty() }.chunked(2).forEach { if (it.size == 2) balls.add(Ball(it[0].toFloat(), it[1].toFloat(), 0f, 0f)) }
+        caps.clear(); p[3].split(' ').filter { it.isNotEmpty() }.chunked(3).forEach { if (it.size == 3) caps.add(Cap(it[0].toFloat(), it[1].toFloat(), it[2][0])) }
+    }
+
     fun step(dt: Float) {
         if (over) return
         time += dt

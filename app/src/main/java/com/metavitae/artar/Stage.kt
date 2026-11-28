@@ -393,7 +393,7 @@ class Stage(private val a: ArenaActivity, val arOn: Boolean, size: Float, privat
         System.arraycopy(tableM, 0, m, 0, 16)
         Matrix.scaleM(m, 0, s, s, s); Matrix.translateM(m, 0, -180f, 0f, -320f)
         if (game.tilt != 0f) { Matrix.translateM(m, 0, 0f, 0f, 640f); Matrix.rotateM(m, 0, game.tilt, 1f, 0f, 0f); Matrix.translateM(m, 0, 0f, 0f, -640f) }
-        val p = game.plate
+        val p = game.fitPlate
         val pts = arrayOf(floatArrayOf(p[0] - p[2], 0f, p[1] - p[3]), floatArrayOf(p[0] + p[2], 0f, p[1] - p[3]), floatArrayOf(p[0] - p[2], 0f, p[1] + p[3]), floatArrayOf(p[0] + p[2], 0f, p[1] + p[3]),
             floatArrayOf(p[0] - p[2], game.tall, p[1] - p[3] - 40f), floatArrayOf(p[0] + p[2], game.tall, p[1] - p[3] - 40f))
         val left = w * 0.03f; val right = w * 0.97f; val top = 112f * density; val bottom = h - 120f * density

@@ -74,6 +74,26 @@ class Pingbar(seed: Long = System.nanoTime()) {
         if (over || !inLane || y < 560f) return false
         inLane = false; vy = -1180f - rnd.nextFloat() * 80f; events.add("launch"); return true
     }
+    /** Two phones (taking turns): everything the watching phone needs to draw this table. */
+    fun save(): String = buildString {
+        append(x.toInt()).append(',').append(y.toInt()).append(',').append(level).append(',').append(if (inLane) 1 else 0).append(',').append(score)
+        append(',').append(balls).append(',').append(mult).append(',').append(if (over) 1 else 0).append(',').append(ballNo).append(';')
+        flippers.joinTo(this, ",") { String.format(java.util.Locale.US, "%.2f", it.a) }; append(';')
+        (bumpers + deckBumpers).joinTo(this, ",") { String.format(java.util.Locale.US, "%.2f", it.flash) }; append(';')
+        for (b in lit) append(if (b) 1 else 0); append(';'); for (b in rolled) append(if (b) 1 else 0); append(';')
+        append(if (messageT > 0f) message.replace(';', ' ').take(16) else "")
+    }
+    fun load(s: String) {
+        val p = s.split(';'); if (p.size < 6) return
+        val a = p[0].split(',').map { it.toIntOrNull() ?: 0 }; if (a.size < 9) return
+        x = a[0].toFloat(); y = a[1].toFloat(); level = a[2]; inLane = a[3] == 1; score = a[4]; balls = a[5]; mult = a[6]; over = a[7] == 1; ballNo = a[8]
+        p[1].split(',').mapNotNull { it.toFloatOrNull() }.forEachIndexed { i, v -> flippers.getOrNull(i)?.a = v }
+        p[2].split(',').mapNotNull { it.toFloatOrNull() }.forEachIndexed { i, v -> (bumpers + deckBumpers).getOrNull(i)?.flash = v }
+        for (i in lit.indices) lit[i] = p[3].getOrNull(i) == '1'
+        for (i in rolled.indices) rolled[i] = p[4].getOrNull(i) == '1'
+        message = p[5]; messageT = if (p[5].isEmpty()) 0f else 0.5f
+    }
+
     fun flip(side: Int, on: Boolean) { val f = flippers[side]; if (on && !f.up) events.add("flip"); f.up = on }
 
     fun step(dt: Float) {

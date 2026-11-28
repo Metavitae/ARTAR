@@ -77,9 +77,8 @@ class ArenaActivity : ComponentActivity() {
         val join = intent.getStringExtra("join")
         Duo.now?.close()
         Duo.now = when {
-            gameId != "pongar" -> null
-            intent.getBooleanExtra("host", false) -> DuoLink.host(this, Build.MODEL)
-            join != null -> DuoLink.guest(this, join, Build.MODEL)
+            intent.getBooleanExtra("host", false) -> DuoLink.host(this, gameId, Build.MODEL)
+            join != null -> DuoLink.guest(this, join, Build.MODEL)?.takeIf { it.game == gameId }
             else -> null
         }
         duo = Duo.now
@@ -314,7 +313,7 @@ class ArenaActivity : ComponentActivity() {
     private fun help() {
         val place = if (arOn) say("Point the phone at a table, move it slowly, then tap the table: the field lies there.", "Apunta el teléfono a una mesa, muévelo despacio y toca la mesa: el campo queda ahí.")
                     else say("Point the phone at a table and tap where the field goes.", "Apunta el teléfono a una mesa y toca donde va el campo.")
-        showCard(TableGame.name(gameId), if (duo != null) say("1970s · you against your friend · first to 11", "Años 70 · tú contra tu amigo · gana quien llega a 11") else words.helpSub,
+        showCard(TableGame.name(gameId), (if (duo != null) words.duoSub else null) ?: words.helpSub,
             listOfNotNull(place, if (arOn) say("Two fingers make the field bigger or smaller.", "Dos dedos hacen el campo más grande o más chico.") else null) + words.helpSteps +
             say("\"Move table\" lays the field somewhere else.", "\"Mover mesa\" pone el campo en otro lugar."),
             say("Got it", "Entendido")) { removeCard() }
@@ -362,8 +361,8 @@ class ArenaActivity : ComponentActivity() {
         p.addView(Look.text(this, say("PLAY A FRIEND", "JUEGA CON UN AMIGO"), 30f, Look.INK, digits = true))
         p.addView(android.widget.ImageView(this).apply { setImageBitmap(DuoLink.qrBitmap(d.qrText(), 600)); setPadding(dp(8f), dp(8f), dp(8f), dp(8f)); background = Look.box(this@ArenaActivity, Look.INK, Look.LINE, 3f) },
             LinearLayout.LayoutParams(dp(220f), dp(220f)).apply { topMargin = dp(10f) })
-        p.addView(Look.text(this, say("On your friend's phone: ARTAR.io → PONGAR → Join a friend → scan this.\nSame Wi-Fi, close by. Lay both fields on the same table, at opposite ends.",
-            "En el teléfono de tu amigo: ARTAR.io → PONGAR → Unirse a un amigo → escanea esto.\nMisma Wi-Fi, cerca. Pongan los dos campos en la misma mesa, en lados opuestos."), 13f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(12f), 0, dp(6f)) })
+        p.addView(Look.text(this, say("On your friend's phone: ARTAR.io → " + TableGame.name(gameId) + " → Join a friend → scan this.\nSame Wi-Fi, close by. Lay both fields on the same table, at opposite ends.",
+            "En el teléfono de tu amigo: ARTAR.io → " + TableGame.name(gameId) + " → Unirse a un amigo → escanea esto.\nMisma Wi-Fi, cerca. Pongan los dos campos en la misma mesa, en lados opuestos."), 13f, Look.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(12f), 0, dp(6f)) })
         val who = Look.text(this, "", 15f, Look.CYAN).apply { gravity = Gravity.CENTER; setPadding(0, dp(6f), 0, dp(12f)) }
         p.addView(who)
         p.addView(Look.chip(this, say("Back to the table", "Volver a la mesa"), strong = true) { removeCard() }, LinearLayout.LayoutParams(-1, -2))

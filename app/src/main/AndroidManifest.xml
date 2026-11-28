@@ -11,12 +11,14 @@
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <!-- Google AR is optional: the 8T pins the field to the real table; phones without it (POCO) tap to place -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
-        <activity android:name=".HomeActivity" android:exported="true" android:screenOrientation="portrait">
+        <!-- the "Kithe presents ARTAR.io" opening: every open of the app, a tap skips it, then Home -->
+        <activity android:name=".IntroActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".HomeActivity" android:exported="true" android:screenOrientation="portrait" />
         <!-- exported so CC can test over adb: am start -n com.metavitae.artar/.ArenaActivity -->
         <activity android:name=".ArenaActivity" android:exported="true" android:screenOrientation="portrait" />
         <!-- two phones: reads the host's QR code -->

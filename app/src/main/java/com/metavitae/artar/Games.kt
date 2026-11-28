@@ -39,7 +39,7 @@ abstract class TableGame(val id: String) {
         fun defaultSize(id: String) = when (id) { "tetrar" -> 0.5f; "pingbar" -> 0.7f; else -> 0.6f }
     }
     lateinit var screen: Screen
-    val board = Voxels(6)
+    var board = Voxels(6)
     /** footprint of the dark plate (and the preview while placing): centre and half sizes */
     open val plate = floatArrayOf(180f, 320f, 192f, 332f)
     /** the far end raised by this many degrees (pinball) */
@@ -50,6 +50,22 @@ abstract class TableGame(val id: String) {
     open val score: Int get() = -1
     /** two fingers may resize now (pinball: only while the ball waits in the lane, both thumbs are flippers) */
     open val pinchOk: Boolean get() = true
+    /** two phones: the card's subtitle (null = the solo one) */
+    open val duoSub: String? get() = null
+    /** what the POCO's view must show: the plate, or (races) both fields */
+    open val fitPlate: FloatArray get() = plate
+    /** races: draws [block] on the friend's field, at half size beside this one */
+    protected fun besideHalf(block: () -> Unit) {
+        val saved = Gfx.base.copyOf()
+        android.opengl.Matrix.translateM(Gfx.base, 0, 380f, 0f, 160f); android.opengl.Matrix.scaleM(Gfx.base, 0, 0.5f, 0.5f, 0.5f)
+        try { block() } finally { System.arraycopy(saved, 0, Gfx.base, 0, 16) }
+    }
+    protected fun waitPrompt(d: DuoLink, linked: Boolean): String? = when {
+        d.host && !linked -> say("Waiting for your friend.\nTap 👥 and let them scan the code.", "Esperando a tu amigo.\nToca 👥 y deja que escanee el código.")
+        !d.host && !linked -> say("Looking for your friend's table…\nSame Wi-Fi, close by.", "Buscando la mesa de tu amigo…\nMisma Wi-Fi, cerca.")
+        !d.heard() -> say("Your friend's phone is not heard.\nStay on the same Wi-Fi.", "No se oye el teléfono de tu amigo.\nQuédense en la misma Wi-Fi.")
+        else -> null
+    }
     /** how tall the game stands (field units), so the POCO's view can fit all of it on the screen */
     open val tall: Float get() = 130f
     /** two phones: the host's game wants a new match (the friend asked) */
@@ -135,6 +151,7 @@ class PongarGame : TableGame("pongar") {
     override val won get() = g.youWon
     override val tall = 120f
     override val wantsNew get() = duo != null && duo.host && duo.againAsked && g.over
+    override val duoSub get() = say("1970s · you against your friend · first to 11", "Años 70 · tú contra tu amigo · gana quien llega a 11")
     override val helpSub get() = if (duo == null) say("1970s · you against the machine · first to 11", "Años 70 · tú contra la máquina · gana quien llega a 11")
         else say("1970s · you against your friend · first to 11", "Años 70 · tú contra tu amigo · gana quien llega a 11")
     override val helpSteps get() = listOfNotNull(say("Drag one finger left and right: your paddle is the near one (cyan).", "Arrastra un dedo a los lados: tu paleta es la cercana (cian)."),
@@ -236,29 +253,139 @@ class PongarGame : TableGame("pongar") {
     }
 }
 
+// ======================================================================== two phones: races and turns
+/**
+ * BLOCK BREAKAR and TETRAR as side-by-side RACES on one table (founder approved, Nov 27): both phones get the same wall /
+ * the same pieces in the same order (one seed from the host); each sees the friend's field at half size beside its own.
+ * Rule (CC's, logged): first to the goal wins (BLOCK BREAKAR: clear the wall; TETRAR: 10 lines); losing the last ball or
+ * stacking out loses. The host decides and tells the friend's phone, so both always show the same winner.
+ * Messages: G|seed (host), T|playing|score|done|field (both, 15 a second), W|h or f (host: who won), R (friend: again).
+ */
+class Race(val duo: DuoLink) {
+    var seed = if (duo.host) (java.security.SecureRandom().nextLong() and 0x7FFFFFFFFFFFL) or 1L else 0L
+    var playing = false; private set
+    var friendPlaying = false; private set
+    var friendState: String? = null; private set
+    var friendScore = 0; private set
+    private var friendDone = 0
+    /** 0 still racing, 1 I won, 2 my friend won */
+    var result = 0; private set
+    private var lastSend = 0L
+    init { duo.againAsked = false }
+    /** reads the friend's lines and talks back; true when this (friend's) phone just got a new seed: start a new field */
+    fun pump(now: Long, myScore: Int, myDone: Int, mine: () -> String): Boolean {
+        var fresh = false
+        while (true) {
+            val m = duo.inbox.poll() ?: break
+            val p = m.split('|', limit = 5)
+            when (p[0]) {
+                "G" -> if (!duo.host) { val s = p.getOrNull(1)?.toLongOrNull() ?: 0L; if (s != 0L && s != seed) { seed = s; result = 0; playing = true; fresh = true } }
+                "T" -> if (p.size == 5) { friendPlaying = p[1] == "1"; friendScore = p[2].toIntOrNull() ?: 0; friendDone = p[3].toIntOrNull() ?: 0; friendState = p[4] }
+                "W" -> if (!duo.host) result = when (p.getOrNull(1)) { "h" -> 2; "f" -> 1; else -> 0 }
+                "R" -> if (duo.host) duo.againAsked = true
+            }
+        }
+        if (duo.host && !playing && friendPlaying) playing = true   // the host starts once the friend's phone has the seed
+        if (duo.host && playing && friendPlaying && result == 0) result = when {
+            myDone == 1 -> 1; friendDone == 1 -> 2
+            myDone == 2 && friendDone == 2 -> if (myScore >= friendScore) 1 else 2
+            myDone == 2 -> 2; friendDone == 2 -> 1; else -> 0 }
+        if (now - lastSend >= 66) {
+            lastSend = now
+            if (duo.host) duo.send("G|$seed")
+            duo.send("T|" + (if (playing) 1 else 0) + "|$myScore|$myDone|" + mine())
+            if (duo.host && result != 0) duo.send("W|" + if (result == 1) "h" else "f")
+        }
+        return fresh
+    }
+    fun live() = playing && result == 0
+}
+
+/**
+ * PINGBAR taking TURNS on one table (founder approved, Nov 27): ball by ball, the host first, 3 balls each (6 turns).
+ * The player's phone runs the ball (no delay on the flippers) and sends the table 30 times a second; the watcher's phone
+ * shows that live table and its score. Turn number k only grows and both phones keep the larger one, so a lost message
+ * never stalls the match. The host decides the winner (higher score) after the 6th ball.
+ * Messages: T|k|score|table (both), W|h, f or d (host), R (friend: again).
+ */
+class Turns(val duo: DuoLink) {
+    var k = 0; private set
+    var friendLinked = false; private set
+    var friendState: String? = null; private set
+    var friendScore = 0; private set
+    /** 0 playing, 1 I won, 2 my friend won, 3 a draw */
+    var result = 0; private set
+    private var lastSend = 0L
+    init { duo.againAsked = false }
+    fun mine() = (k % 2 == 0) == duo.host
+    fun next() { k++ }
+    fun pump(now: Long, myScore: Int, mine: () -> String) {
+        while (true) {
+            val m = duo.inbox.poll() ?: break
+            val p = m.split('|', limit = 4)
+            when (p[0]) {
+                "T" -> if (p.size == 4) { friendLinked = true; k = maxOf(k, p[1].toIntOrNull() ?: 0); friendScore = p[2].toIntOrNull() ?: 0; friendState = p[3] }
+                "W" -> if (!duo.host) result = when (p.getOrNull(1)) { "h" -> 2; "f" -> 1; "d" -> 3; else -> 0 }
+                "R" -> if (duo.host) duo.againAsked = true
+            }
+        }
+        if (duo.host && result == 0 && k >= 6) result = if (myScore > friendScore) 1 else if (myScore < friendScore) 2 else 3
+        if (now - lastSend >= 33) {
+            lastSend = now
+            duo.send("T|$k|$myScore|" + mine())
+            if (duo.host && result != 0) duo.send("W|" + when (result) { 1 -> "h"; 2 -> "f"; else -> "d" })
+        }
+    }
+}
+
+private fun raceTitle(result: Int) = when (result) { 1 -> say("YOU WIN", "GANASTE"); 2 -> say("FRIEND WINS", "GANA TU AMIGO"); else -> say("A DRAW", "EMPATE") }
+private fun winnerWord(result: Int) = when (result) { 1 -> "you"; 2 -> "friend"; else -> "draw" }
+
 // ======================================================================== BLOCK BREAKAR
 class BreakarGame(private val best: Int) : TableGame("breakar") {
-    private val g = Breakar()
+    private val duo = Duo.now
+    private val race = duo?.let { Race(it) }
+    private var g = race?.let { Breakar(it.seed) } ?: Breakar()
+    private val fg = Breakar(); private val fboard = Voxels(6); private var fState: String? = null
     private var started = false
-    override val over get() = g.over
-    override val won get() = false
+    override val over get() = race?.let { it.result != 0 } ?: g.over
+    override val won get() = race?.result == 1
+    override val wantsNew get() = race != null && duo!!.host && duo.againAsked && over
+    override fun again() { duo?.let { if (!it.host) it.sendAgain() } }
+    override val duoSub get() = say("1980s · race your friend · first to clear the wall wins", "Años 80 · carrera con tu amigo · gana quien rompe todo el muro")
+    override val fitPlate get() = if (race != null) floatArrayOf(280f, 320f, 292f, 332f) else plate
+    private fun done() = if (g.over) 2 else if (g.level >= 2) 1 else 0
     override val score get() = g.score
     override val helpSub get() = say("1980s · break the wall · three lives", "Años 80 · rompe el muro · tres vidas")
     override val helpSteps get() = listOf(
         say("Drag one finger left and right to move your paddle. Tap to launch the ball.", "Arrastra un dedo a los lados para mover tu paleta. Toca para lanzar la pelota."),
         say("Catch the capsules: W = wider paddle, M = one more ball.", "Atrapa las cápsulas: W = paleta más ancha, M = una pelota más."))
-    override fun prompt() = if (g.stuck && !g.over) say("Tap to launch", "Toca para lanzar") else null
+    override fun prompt(): String? {
+        val r = race
+        if (r != null) waitPrompt(r.duo, r.playing)?.let { return it }
+        return if (g.stuck && !g.over && (r == null || r.live())) say("Tap to launch", "Toca para lanzar") else null
+    }
     private fun rowColor(r: Int) = Neon.hsv(320f - r * 28f)
     private var aimX = Float.NaN
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..3) board.gust(i, now) }
         lastNow = now
-        if (!aimX.isNaN()) g.setPad(g.padX + (aimX - g.padX) * (dt * 28f).coerceAtMost(1f))
-        g.step(dt)
+        val r = race
+        if (r != null) {
+            if (r.pump(now, g.score, done()) { g.save() }) { g = Breakar(r.seed); g.events.clear() }
+            val fs = r.friendState
+            if (fs != null && fs !== fState) { fState = fs; fg.load(fs) }
+            fboard.set(0, pad(fg.score, 6), now); fboard.set(1, "LV${fg.level}", now); fboard.set(2, "*".repeat(fg.lives.coerceAtLeast(0)), now); fboard.set(3, say("FRIEND", "AMIGO"), now)
+        }
+        if (r == null || r.live()) {
+            if (!aimX.isNaN()) g.setPad(g.padX + (aimX - g.padX) * (dt * 28f).coerceAtMost(1f))
+            g.step(dt)
+        }
         board.set(0, pad(g.score, 6), now); board.set(1, "LV${g.level}", now)
-        board.set(2, "*".repeat(g.lives.coerceAtLeast(0)), now); board.set(3, "HI" + pad(maxOf(best, g.score), 6), now)
+        board.set(2, "*".repeat(g.lives.coerceAtLeast(0)), now); board.set(3, if (r != null) say("YOU", "TÚ") else "HI" + pad(maxOf(best, g.score), 6), now)
     }
     override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) {
+        if (race != null && !race.live()) return
         if (f != null && kind != UP) aimX = f[0]
         if (kind == DOWN) g.launch()
     }
@@ -268,11 +395,18 @@ class BreakarGame(private val best: Int) : TableGame("breakar") {
         if (it == "level") burst(180f, 200f, Neon.MAGENTA, true)
         when (it) { "wall" -> "wall"; "pad" -> "you"; "brick" -> "brick"; "hard" -> "hard"; "cap" -> "cap"; "lose" -> "miss"; "over" -> "lose"; "level" -> "level"; else -> "launch" }
     }.also { g.events.clear() }
-    override fun overTitle() = say("GAME OVER", "FIN DEL JUEGO")
-    override fun overSub() = say("Score ", "Puntos ") + g.score + say(" · level ", " · nivel ") + g.level + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else ""
-    override fun diaryLine() = "game: score ${g.score}, level ${g.level}" + if (g.score > best) " (new best)" else ""
+    override fun overTitle() = race?.let { raceTitle(it.result) } ?: say("GAME OVER", "FIN DEL JUEGO")
+    override fun overSub() = race?.let { say("You ", "Tú ") + g.score + say(" · friend ", " · amigo ") + it.friendScore + say(" · first to clear the wall", " · primero en romper el muro") +
+        if (!it.duo.host) say("\nThe host's \"Play again\" starts the next race.", "\nEl \"Otra vez\" del anfitrión empieza la siguiente.") else "" }
+        ?: (say("Score ", "Puntos ") + g.score + say(" · level ", " · nivel ") + g.level + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else "")
+    override fun diaryLine() = race?.let { "RESULT two-phone race BLOCK BREAKAR (" + (if (it.duo.host) "host" else "friend's phone") + "): you ${g.score}, friend ${it.friendScore}, winner ${winnerWord(it.result)} (first to clear the wall)" }
+        ?: ("game: score ${g.score}, level ${g.level}" + if (g.score > best) " (new best)" else "")
 
     override fun draw(now: Long) {
+        drawOne(now)
+        if (race != null && fState != null) { val mg = g; val mb = board; g = fg; board = fboard; try { besideHalf { drawOne(now) } } finally { g = mg; board = mb } }
+    }
+    private fun drawOne(now: Long) {
         field()
         // 80s sunset grid on the table at your end
         val sh = (now % 1400) / 1400f
@@ -306,12 +440,21 @@ class BreakarGame(private val best: Int) : TableGame("breakar") {
 /** The well stands upright on the table like a glass case, facing you (9 x 16, Chat's limits). */
 class TetrarGame(private val best: Int) : TableGame("tetrar") {
     override val tall = 680f
-    private val g = Tetrar()
+    private val duo = Duo.now
+    private val race = duo?.let { Race(it) }
+    private var g = race?.let { Tetrar(it.seed) } ?: Tetrar()
+    private val fg = Tetrar(); private val fboard = Voxels(6); private var fState: String? = null
+    override val wantsNew get() = race != null && duo!!.host && duo.againAsked && over
+    override fun again() { duo?.let { if (!it.host) it.sendAgain() } }
+    override val duoSub get() = say("Falling shapes · race your friend · first to 10 lines wins", "Figuras que caen · carrera con tu amigo · gana quien llega a 10 filas")
+    override val fitPlate get() = if (race != null) floatArrayOf(280f, 320f, 292f, 60f) else plate
+    override fun prompt(): String? = race?.let { waitPrompt(it.duo, it.playing) }
+    private fun done() = if (g.over) 2 else if (g.lines >= 10) 1 else 0
     private val cs = 34f; private val ox = 180f - Tetrar.C * 34f / 2f; private val wy = 320f
     override val plate = floatArrayOf(180f, 320f, 172f, 46f)
     private var started = false
-    override val over get() = g.over
-    override val won get() = false
+    override val over get() = race?.let { it.result != 0 } ?: g.over
+    override val won get() = race?.result == 1
     override val score get() = g.score
     override val helpSub get() = say("Falling shapes · fill a row to clear it", "Figuras que caen · llena una fila para borrarla")
     override val helpSteps get() = listOf(
@@ -321,13 +464,21 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..2) board.gust(i, now) }
         lastNow = now
-        g.step(dt)
-        board.set(0, pad(g.score, 6), now); board.set(1, "LINES ${g.lines}", now); board.set(2, "HI" + pad(maxOf(best, g.score), 6), now)
+        val r = race
+        if (r != null) {
+            if (r.pump(now, g.score, done()) { g.save() }) { g = Tetrar(r.seed); g.events.clear() }
+            val fs = r.friendState
+            if (fs != null && fs !== fState) { fState = fs; fg.load(fs) }
+            fboard.set(0, pad(fg.score, 6), now); fboard.set(1, "LINES ${fg.lines}", now); fboard.set(2, say("FRIEND", "AMIGO"), now)
+        }
+        if (r == null || r.live()) g.step(dt)
+        board.set(0, pad(g.score, 6), now); board.set(1, "LINES ${g.lines}", now); board.set(2, if (r != null) say("YOU · FIRST TO 10", "TÚ · PRIMERO A 10") else "HI" + pad(maxOf(best, g.score), 6), now)
     }
     // drag / tap / swipe, in screen pixels
     private var sx0 = 0f; private var sy0 = 0f; private var t0 = 0L; private var cx0 = 0; private var cellPx = 60f
     private var moved = false; private var dropped = false; private var downPid = -1
     override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) {
+        if (race != null && !race.live()) return
         when (kind) {
             DOWN -> {
                 if (downPid != -1) return
@@ -349,12 +500,19 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
         if (it == "row" || it == "level") burst(180f, wy, hue(g.level), true, 20f)
         if (it == "lock") burst(180f, wy, hue(g.level), false, 4f)
         when (it) { "turn" -> "turn"; "lock" -> "lock"; "row" -> "row"; "level" -> "level"; else -> "lose" } }.also { g.events.clear() }
-    override fun overTitle() = say("STACKED OUT", "SE LLENÓ")
-    override fun overSub() = say("Score ", "Puntos ") + g.score + say(" · lines ", " · filas ") + g.lines + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else ""
-    override fun diaryLine() = "game: score ${g.score}, lines ${g.lines}, level ${g.level}" + if (g.score > best) " (new best)" else ""
+    override fun overTitle() = race?.let { raceTitle(it.result) } ?: say("STACKED OUT", "SE LLENÓ")
+    override fun overSub() = race?.let { say("You ", "Tú ") + g.lines + say(" lines · friend ", " filas · amigo ") + (fg.lines) + say(" · first to 10 lines", " · primero a 10 filas") +
+        if (!it.duo.host) say("\nThe host's \"Play again\" starts the next race.", "\nEl \"Otra vez\" del anfitrión empieza la siguiente.") else "" }
+        ?: (say("Score ", "Puntos ") + g.score + say(" · lines ", " · filas ") + g.lines + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else "")
+    override fun diaryLine() = race?.let { "RESULT two-phone race TETRAR (" + (if (it.duo.host) "host" else "friend's phone") + "): you ${g.score} (${g.lines} lines), friend ${it.friendScore} (${fg.lines} lines), winner ${winnerWord(it.result)} (first to 10 lines)" }
+        ?: ("game: score ${g.score}, lines ${g.lines}, level ${g.level}" + if (g.score > best) " (new best)" else "")
 
     private fun cellH(row: Int) = (Tetrar.R - 1 - row) * cs + cs / 2 + 4f
     override fun draw(now: Long) {
+        drawOne(now)
+        if (race != null && fState != null) { val mg = g; val mb = board; g = fg; board = fboard; try { besideHalf { drawOne(now) } } finally { g = mg; board = mb } }
+    }
+    private fun drawOne(now: Long) {
         field()
         val hc = hue(g.level)
         Gfx.glow(180f, wy, Tetrar.C * cs / 2, 18f, 26f, hc, 0.35f)
@@ -393,31 +551,59 @@ class TetrarGame(private val best: Int) : TableGame("tetrar") {
 // ======================================================================== PINGBAR
 class PingbarGame(private val best: Int) : TableGame("pingbar") {
     override val tall = 240f
-    private val g = Pingbar()
+    private val duo = Duo.now
+    private val turns = duo?.let { Turns(it) }
+    private var g = Pingbar()
+    /** the friend's table (while it is the friend's ball) */
+    private val fg = Pingbar(); private var fState: String? = null; private var lastBalls = 3
+    private fun watching() = turns != null && !turns.mine()
+    override val wantsNew get() = turns != null && duo!!.host && duo.againAsked && over
+    override fun again() { duo?.let { if (!it.host) it.sendAgain() } }
+    override val duoSub get() = say("Pinball · taking turns with your friend · 3 balls each", "Pinball · por turnos con tu amigo · 3 pelotas cada uno")
     override val tilt = 6.5f
     override val plate = floatArrayOf(180f, 320f, 186f, 330f)
     private val sides = HashMap<Int, Int>()
     private var started = false
-    override val over get() = g.over
-    override val won get() = false
+    override val over get() = turns?.let { it.result != 0 } ?: g.over
+    override val won get() = turns?.result == 1
     override val score get() = g.score
-    override val pinchOk get() = g.inLane || g.over
+    override val pinchOk get() = g.inLane || g.over || watching()
     override val helpSub get() = say("Pinball on the bar · two floors · three balls", "Pinball en la barra · dos pisos · tres pelotas")
     override val helpSteps get() = listOf(
         say("Tap to launch. Left half of the screen = left flipper, right half = right flipper.", "Toca para lanzar. Mitad izquierda de la pantalla = flíper izquierdo, mitad derecha = derecho."),
         say("Shoot the ramps (middle and sides) up to the 2nd floor. Roll over its 3 lights: the score multiplies.", "Tira a las rampas (centro y lados) al 2º piso. Pasa por sus 3 luces: los puntos se multiplican."),
         say("Two fingers change the size only while the ball waits in the lane.", "Dos dedos cambian el tamaño solo mientras la pelota espera en el carril."))
-    override fun prompt() = if (g.inLane && !g.over) say("Tap to launch", "Toca para lanzar") else null
+    override fun prompt(): String? {
+        val t = turns ?: return if (g.inLane && !g.over) say("Tap to launch", "Toca para lanzar") else null
+        waitPrompt(t.duo, t.friendLinked)?.let { return it }
+        if (t.result != 0) return null
+        val ball = t.k / 2 + 1
+        return if (t.mine()) (if (g.inLane) say("Your ball $ball of 3 · tap to launch", "Tu pelota $ball de 3 · toca para lanzar") else null)
+            else say("Your friend's ball $ball of 3 · you ${g.score} · friend ${t.friendScore}", "Pelota $ball de 3 de tu amigo · tú ${g.score} · amigo ${t.friendScore}")
+    }
     override fun step(dt: Float, now: Long) {
         if (!started) { started = true; for (i in 0..4) board.gust(i, now) }
         lastNow = now
-        g.step(dt)
-        board.set(0, pad(g.score, 7), now); board.set(1, "BALL ${g.ballNo.coerceAtMost(3)}", now)
-        board.set(2, "x${g.mult}", now); board.set(3, "HI" + pad(maxOf(best, g.score), 7), now)
-        val m = if (g.messageT > 0f) g.message else ""
+        val t = turns
+        if (t == null) g.step(dt)
+        else {
+            t.pump(now, g.score) { g.save() }
+            val fs = t.friendState
+            if (fs != null && fs !== fState) { fState = fs; fg.load(fs) }
+            if (t.friendLinked && t.mine() && t.result == 0) {
+                g.step(dt)
+                // one ball per turn: when it drains, the table goes to the friend
+                if (g.balls < lastBalls) { lastBalls = g.balls; t.next() }
+            }
+        }
+        val e = if (watching() && fState != null) fg else g
+        board.set(0, pad(e.score, 7), now); board.set(1, "BALL ${e.ballNo.coerceAtMost(3)}", now)
+        board.set(2, "x${e.mult}", now); board.set(3, if (t != null) (if (t.mine()) say("YOU", "TÚ") else say("FRIEND", "AMIGO")) else "HI" + pad(maxOf(best, g.score), 7), now)
+        val m = if (e.messageT > 0f) e.message else ""
         board.set(4, m, now)
     }
     override fun touch(kind: Int, pid: Int, f: FloatArray?, sx: Float, sy: Float, now: Long) {
+        if (turns != null && (watching() || turns.result != 0 || !turns.friendLinked)) return
         when (kind) {
             DOWN -> { if (g.launch()) return; val s = if (sx < screen.w / 2f) 0 else 1; sides[pid] = s; g.flip(s, true) }
             UP -> sides.remove(pid)?.let { s -> if (s !in sides.values) g.flip(s, false) }
@@ -430,11 +616,18 @@ class PingbarGame(private val best: Int) : TableGame("pingbar") {
         when { it == "flip" -> "flip"; it.startsWith("bumper") -> "bump"; it == "target" -> "target"; it == "all" -> "all"; it == "ramp" -> "ramp"
             it == "launch" -> "launch"; it == "drain" -> "miss"; it == "over" -> "lose"; else -> "wall" }
     }.filter { it != "wall" }.also { g.events.clear() }
-    override fun overTitle() = say("GAME OVER", "FIN DEL JUEGO")
-    override fun overSub() = say("Score ", "Puntos ") + g.score + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else ""
-    override fun diaryLine() = "game: score ${g.score}" + if (g.score > best) " (new best)" else ""
+    override fun overTitle() = turns?.let { raceTitle(it.result) } ?: say("GAME OVER", "FIN DEL JUEGO")
+    override fun overSub() = turns?.let { say("You ", "Tú ") + g.score + say(" · friend ", " · amigo ") + it.friendScore + say(" · 3 balls each", " · 3 pelotas cada uno") +
+        if (!it.duo.host) say("\nThe host's \"Play again\" starts the next match.", "\nEl \"Otra vez\" del anfitrión empieza la siguiente.") else "" }
+        ?: (say("Score ", "Puntos ") + g.score + if (g.score > best) say(" · NEW BEST", " · NUEVO RÉCORD") else "")
+    override fun diaryLine() = turns?.let { "RESULT two-phone turns PINGBAR (" + (if (it.duo.host) "host" else "friend's phone") + "): you ${g.score}, friend ${it.friendScore}, winner ${winnerWord(it.result)} (3 balls each)" }
+        ?: ("game: score ${g.score}" + if (g.score > best) " (new best)" else "")
 
     override fun draw(now: Long) {
+        // while the friend plays, this phone shows the friend's live table
+        if (watching() && fState != null) { val mg = g; g = fg; try { drawOne(now) } finally { g = mg } } else drawOne(now)
+    }
+    private fun drawOne(now: Long) {
         field()
         // light on the lower floor
         for (b in g.bumpers) Gfx.glow(b.x, b.y, b.r, b.r, 18f, Neon.MAGENTA, 0.3f + b.flash * 0.5f)

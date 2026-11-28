@@ -22,7 +22,9 @@ object Duo { @Volatile var now: DuoLink? = null }
  * - Same Wi-Fi (or Wi-Fi Direct), no internet. The link stops when the game screen closes.
  * Kithe Link calls back on its own thread; the table reads the @Volatile fields on the GL thread.
  */
-class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int, private val key: ByteArray, name: String) {
+class DuoLink private constructor(ctx: Context, val host: Boolean, val game: String, val room: Int, private val key: ByteArray, name: String) {
+    /** races and turns (BLOCK BREAKAR, TETRAR, PINGBAR): every message that is not PONGAR's own, oldest first */
+    val inbox = ConcurrentLinkedQueue<String>()
     /** host: the friend's paddle, in the host's field units */
     @Volatile var friendX = 180f
     /** both: last time the other phone was heard (elapsedRealtime), 0 = never */
@@ -59,7 +61,9 @@ class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int
     fun everHeard() = heardAt != 0L
 
     private fun read(from: Long, s: String) {
-        if (s.length > 300) return
+        if (s.length > 1500) return
+        if (!host) { if (hostPeer == 0L) hostPeer = from; if (from != hostPeer) return }   // the friend listens only to its host
+        if (game != GAME) { heardAt = SystemClock.elapsedRealtime(); inbox.add(s); while (inbox.size > 64) inbox.poll(); return }
         val p = s.split('|')
         if (host) {
             when (p[0]) {
@@ -68,8 +72,6 @@ class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int
             }
         } else {
             if (p[0] != "S" || p.size < 13) return
-            if (hostPeer == 0L) hostPeer = from
-            if (from != hostPeer) return            // the friend listens only to its host
             val f = FloatArray(11)
             for (i in 0 until 11) f[i] = p[i + 1].toFloatOrNull() ?: return
             state = f; heardAt = SystemClock.elapsedRealtime()
@@ -93,30 +95,34 @@ class DuoLink private constructor(ctx: Context, val host: Boolean, val room: Int
 
     // ---------------------------------------------------------------- friend
     fun sendPaddle(xHost: Float) { runCatching { link.send(String.format(Locale.US, "P|%.1f", xHost).toByteArray(Charsets.US_ASCII), hostPeer.takeIf { it != 0L }) } }
+    /** races and turns: one line to the other phone */
+    fun send(msg: String) { runCatching { link.send(msg.toByteArray(Charsets.US_ASCII), if (host) null else hostPeer.takeIf { it != 0L }) } }
     fun sendAgain() { runCatching { link.send("R".toByteArray(Charsets.US_ASCII), hostPeer.takeIf { it != 0L }) } }
 
     fun start() = link.start()
     fun close() { if (closed) return; closed = true; runCatching { link.stop() } }
-    fun qrText() = "$PREFIX$GAME:${Integer.toHexString(room)}:${key.joinToString("") { "%02x".format(it) }}"
+    fun qrText() = "$PREFIX$game:${Integer.toHexString(room)}:${key.joinToString("") { "%02x".format(it) }}"
     fun warnings() = runCatching { link.warnings() }.getOrDefault(emptyList())
 
     companion object {
         const val PREFIX = "kithe-artar:1:"
         const val GAME = "pongar"
-        fun host(ctx: Context, name: String): DuoLink {
+        val GAMES = setOf("pongar", "breakar", "tetrar", "pingbar")
+        fun host(ctx: Context, game: String, name: String): DuoLink {
             var room = 0; while (room == 0) room = java.security.SecureRandom().nextInt() or 1
-            return DuoLink(ctx, true, room, Seal.newKey(), name)
+            return DuoLink(ctx, true, game, room, Seal.newKey(), name)
         }
         /** the friend's phone, from the code it scanned; null when it is not an ARTAR.io table */
         fun guest(ctx: Context, qr: String?, name: String): DuoLink? {
             if (qr == null || qr.length > 120 || !qr.startsWith(PREFIX)) return null
             val p = qr.removePrefix(PREFIX).split(':')
-            if (p.size != 3 || p[0] != GAME || !p[2].matches(Regex("[0-9a-f]{32}"))) return null
+            if (p.size != 3 || p[0] !in GAMES || !p[2].matches(Regex("[0-9a-f]{32}"))) return null
             val room = p[1].toLongOrNull(16)?.toInt() ?: return null
             if (room == 0) return null
-            return DuoLink(ctx, false, room, ByteArray(16) { p[2].substring(it * 2, it * 2 + 2).toInt(16).toByte() }, name)
+            return DuoLink(ctx, false, p[0], room, ByteArray(16) { p[2].substring(it * 2, it * 2 + 2).toInt(16).toByte() }, name)
         }
-        fun isOurs(qr: String?) = qr != null && qr.startsWith(PREFIX + GAME + ":")
+        /** the game a scanned code is for, or null when it is not an ARTAR.io table */
+        fun gameOf(qr: String?): String? = qr?.takeIf { it.startsWith(PREFIX) && it.length <= 120 }?.removePrefix(PREFIX)?.substringBefore(':')?.takeIf { it in GAMES }
 
         fun qrBitmap(text: String, size: Int): android.graphics.Bitmap? = try {
             val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size, mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))

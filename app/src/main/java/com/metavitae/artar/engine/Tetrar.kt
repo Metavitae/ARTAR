@@ -89,6 +89,21 @@ class Tetrar(seed: Long = System.nanoTime()) {
         fall += dt
         if (fall >= interval()) { fall = 0f; if (!hit(cells, cx, cy + 1)) cy++ else lock() }
     }
+    /** Two phones: everything the friend's phone needs to draw this well. */
+    fun save(): String = buildString {
+        append(level).append(',').append(score).append(',').append(lines).append(',').append(if (over) 1 else 0).append(',').append(cx).append(',').append(cy).append(';')
+        for (v in well) append(v.coerceIn(0, 35).toString(36)); append(';')
+        cells.joinTo(this, ","); append(';'); flashRows.joinTo(this, ",")
+    }
+    fun load(s: String) {
+        val p = s.split(';'); if (p.size < 4) return
+        val a = p[0].split(',').map { it.toIntOrNull() ?: 0 }; if (a.size < 6) return
+        level = a[0]; score = a[1]; lines = a[2]; over = a[3] == 1; cx = a[4]; cy = a[5]
+        for (i in well.indices) well[i] = p[1].getOrNull(i)?.digitToIntOrNull(36) ?: 0
+        cells = p[2].split(',').mapNotNull { it.toIntOrNull() }.toIntArray()
+        flashRows.clear(); p[3].split(',').mapNotNull { it.toIntOrNull() }.forEach { flashRows.add(it) }
+    }
+
     /** For checks: fill a row except the given columns. */
     fun fillRow(y: Int, except: Set<Int>) { for (x in 0 until C) well[y * C + x] = if (x in except) 0 else 1 }
 }
