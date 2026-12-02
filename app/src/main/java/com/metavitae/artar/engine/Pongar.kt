@@ -45,7 +45,7 @@ class Pongar(seed: Long = System.nanoTime()) {
         bx = FW / 2; by = FH / 2
         val a = rnd.nextFloat() * 0.6f - 0.3f
         vx = sin(a) * SERVE_SPEED; vy = cos(a) * SERVE_SPEED * dir
-        wait = 0.9f; rally = 0
+        wait = 0.9f; rally = 0; ballId++
     }
 
     fun setYou(x: Float) { youX = x.coerceIn(PADDLE_W / 2, FW - PADDLE_W / 2) }
@@ -65,15 +65,45 @@ class Pongar(seed: Long = System.nanoTime()) {
     /** One step of play; dt in seconds. machine = false leaves the far paddle alone (checks). */
     fun step(dt: Float, machine: Boolean = true) {
         if (over) return
-        if (machine) {
-            val tx = if (vy < 0) bx else FW / 2
-            val sp = CPU_SPEED * dt
-            setCpu(cpuX + (tx - cpuX).coerceIn(-sp, sp))
-        }
+        if (machine) machineStep(dt)
         if (wait > 0) { wait -= dt; return }
         // small steps so a fast ball cannot jump over a paddle
         val n = 4
         for (i in 0 until n) { if (sub(dt / n)) return }
+    }
+
+    // ---- the machine plays like a person (founder 12-01: "Pongar is impossible to score"; it used to sit exactly
+    //      under the ball, so it could not miss). Now, for each ball that comes at it: it reacts a moment late, guesses
+    //      where the ball will cross, and sometimes misjudges it - more often when the ball is fast or at an angle.
+    //      It gets sharper when it falls behind and sloppier when it leads, so matches stay close.
+    //      Tuned on simulated matches: a player at the founder's level (0-11 against the old machine) now wins about 45%.
+    private var ballId = 0; private var cpuFor = -1; private var cpuErr = 0f; private var cpuReact = 0f
+    /** how sharp the machine is right now (0.3 sloppy .. 0.9 sharp) */
+    val cpuSkill get() = (0.6f + 0.06f * (you - cpu)).coerceIn(0.3f, 0.9f)
+    private fun machineStep(dt: Float) {
+        val sp = CPU_SPEED * dt
+        if (vy >= 0f) { setCpu(cpuX + (FW / 2 - cpuX) * (1 - kotlin.math.exp(-1.2f * dt))); return }   // ball going away: drift home
+        if (cpuFor != ballId) {
+            cpuFor = ballId
+            val s = speed(); val sk = cpuSkill
+            val angle = abs(vx) / maxOf(1f, s)
+            val miss = (0.01f + 0.10f * (s - SERVE_SPEED) / (MAX_SPEED - SERVE_SPEED) + 0.08f * angle) * (1.35f - sk)
+            cpuErr = if (rnd.nextFloat() < miss) (if (rnd.nextBoolean()) 1f else -1f) * (PADDLE_W / 2 + BALL + 8f + rnd.nextFloat() * 40f)
+                     else (rnd.nextGaussian().toFloat() * PADDLE_W * 0.16f).coerceIn(-PADDLE_W * 0.36f, PADDLE_W * 0.36f)
+            cpuReact = 0.10f + 0.18f * (1f - sk)
+        }
+        if (cpuReact > 0f) { cpuReact -= dt; return }
+        val rem = ((by - CPU_Y) / (FH - CPU_Y)).coerceIn(0f, 1f)
+        val tx = crossX(CPU_Y) + cpuErr * (1f + 0.6f * rem)
+        setCpu(cpuX + (tx - cpuX).coerceIn(-sp, sp))
+    }
+    /** where the ball will cross the line y = [ly], bouncing off the side walls on the way */
+    fun crossX(ly: Float): Float {
+        if (abs(vy) < 1e-3f) return bx
+        val r = BALL / 2; val lo = r; val w = FW - 2 * r
+        var x = bx + vx * ((ly - by) / vy) - lo
+        val m = 2 * w; x = ((x % m) + m) % m
+        return lo + (if (x <= w) x else m - x)
     }
 
     /** True when a point was scored (the rest of this step is skipped). */
@@ -104,7 +134,7 @@ class Pongar(seed: Long = System.nanoTime()) {
             val sp = min(MAX_SPEED, speed() * SPEEDUP)
             vx = sin(off) * sp; vy = cos(off) * sp * dir
             by = py + dir * (r + 6)
-            rally++
+            rally++; ballId++
             events.add(ev)
         }
     }

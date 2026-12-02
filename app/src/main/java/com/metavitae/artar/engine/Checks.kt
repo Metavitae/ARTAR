@@ -8,7 +8,7 @@ object Checks {
 
     fun all(): List<Result> = pongar() + breakar() + tetrar() + pingbar() + twoPhones()
     fun twoPhones() = safe("TWO PHONES", listOf(TwoPhoneChecks::breakarCopy, TwoPhoneChecks::tetrarSameSeed, TwoPhoneChecks::tetrarCopy, TwoPhoneChecks::pingbarCopy))
-    fun pongar() = safe("PONGAR", listOf(::serve, ::walls, ::paddleHit, ::speedCap, ::missScores, ::matchEnds, ::fullMatch, ::staysInside))
+    fun pongar() = safe("PONGAR", listOf(::serve, ::walls, ::paddleHit, ::speedCap, ::missScores, ::matchEnds, ::fullMatch, ::staysInside, ::fairMachine))
     fun breakar() = safe("BLOCK BREAKAR", listOf(BreakarChecks::launch, BreakarChecks::breaks, BreakarChecks::lives, BreakarChecks::nextLevel, BreakarChecks::capsule))
     fun tetrar() = safe("TETRAR", listOf(TetrarChecks::lookRules, TetrarChecks::dropLocks, TetrarChecks::rowClears, TetrarChecks::turns, TetrarChecks::stackedOut))
     fun pingbar() = safe("PINGBAR", listOf(PingbarChecks::plunger, PingbarChecks::rampUp, PingbarChecks::rampDown, PingbarChecks::drain, PingbarChecks::staysInside))
@@ -77,6 +77,31 @@ object Checks {
             g.step(1f / 60f); t += 1f / 60f
         }
         return Result("A whole match", g.over && g.longest >= 2, "ended ${g.you}-${g.cpu} in ${(t / 60).toInt()} min ${(t % 60).toInt()} s, longest rally ${g.longest}")
+    }
+
+    /** founder 12-01: "Pongar is impossible to score". A player like him (late, misjudges now and then: lost 0-11 to the
+     *  old machine) must win some matches and score in every one; the machine must still win some. */
+    fun fairMachine(): Result {
+        var wins = 0; var pts = 0; var cpuPts = 0; var worst = 99; val n = 30
+        for (m in 0 until n) {
+            val g = Pongar(500L + m); val r = java.util.Random(900L + m)
+            var dir = 0; var err = 0f; var react = 0f; var t = 0f
+            while (!g.over && t < 1800f) {
+                val d = if (g.vy > 0) 1 else -1
+                if (d > 0 && dir != 1) { val f = Math.pow(g.speed() / 250.0, 0.8).toFloat(); err = r.nextGaussian().toFloat() * 64f * (0.08f + 0.45f * 0.7f) * f; react = 0.12f + 0.2f * 0.7f }
+                dir = d
+                if (d > 0) { if (react > 0f) react -= 1f / 60f else {
+                    val rem = ((Pongar.YOU_Y - g.by) / Pongar.YOU_Y).coerceIn(0f, 1f); val tx = g.crossX(Pongar.YOU_Y) + err * (0.5f + 0.5f * rem)
+                    g.setYou(g.youX + (tx - g.youX).coerceIn(-650f / 60f, 650f / 60f)) } }
+                val before = g.you + g.cpu
+                g.step(1f / 60f); t += 1f / 60f
+                if (g.you + g.cpu != before) dir = 0
+            }
+            if (g.youWon) wins++
+            pts += g.you; cpuPts += g.cpu; worst = minOf(worst, g.you)
+        }
+        val ok = wins in 6..24 && pts.toFloat() / n >= 5f && cpuPts > 0
+        return Result("Fair machine", ok, "a player like the founder: won $wins of $n, scored ${"%.1f".format(pts.toFloat() / n)} a match on average (fewest $worst)")
     }
 
     fun staysInside(): Result {
